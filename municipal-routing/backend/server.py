@@ -1,0 +1,377 @@
+"""Flask application exposing municipal routing API."""
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from flask import Flask, jsonify, request
+from flask_cors import CORS
+from shapely.geometry import Point
+
+from config import CONFIG
+from exports import export_static_map_url, save_geojson, save_kml
+from grid_builder import GridCell, build_grid
+from kml_tools import parse_lines_kml, parse_polygon_kml
+from routes_api import (
+    AssignmentResult,
+    RoadSegment,
+    RouteSegment,
+    assign_cells,
+    build_routes_for_assignments,
+    build_preview_route,
+    select_router,
+)
+from utils import (
+    DATA_DIR,
+    JSONEncoder,
+    SESSIONS_DIR,
+    ensure_directories,
+    error_response,
+    haversine_length,
+    logger,
+)
+
+
+app = Flask(__name__)
+app.json_encoder = JSONEncoder  # type: ignore
+CORS(app)
+
+ensure_directories()
+
+
+STATE: Dict[str, Optional[object]] = {
+    "polygon": None,
+    "grid": [],
+    "lines": [],
+    "assignments": None,
+    "routes": [],
+}
+
+
+def load_polygon() -> Optional[object]:
+    """Load polygon geometry from disk if not cached."""
+
+    if STATE["polygon"] is None:
+        geo_path = DATA_DIR / "GEO.kml"
+        if not geo_path.exists():
+            return None
+        try:
+            polygon = parse_polygon_kml(geo_path)
+        except ValueError as exc:
+            STATE["polygon"] = None
+            raise
+        STATE["polygon"] = polygon
+    return STATE["polygon"]
+
+
+def load_lines() -> List[RoadSegment]:
+    """Load road lines from disk."""
+
+    if not STATE["lines"]:
+        road_path = DATA_DIR / "RoadCity.kml"
+        if not road_path.exists():
+            return []
+        try:
+            lines = parse_lines_kml(road_path)
+        except ValueError as exc:
+            raise
+        STATE["lines"] = [
+            RoadSegment(id=line_id, geometry=geometry, length_m=haversine_length(geometry))
+            for line_id, geometry in lines
+        ]
+    return STATE["lines"]
+
+
+@app.route("/health", methods=["GET"])
+def health() -> object:
+    """Return service status."""
+
+    osrm_status = "up"
+    try:
+        router_url, _ = select_router("osrm")
+    except Exception:
+        osrm_status = "down"
+    payload = {
+        "version": "1.0.0",
+        "services": {"osrm": osrm_status},
+    }
+    return jsonify({"ok": True, **payload})
+
+
+@app.route("/zones", methods=["GET"])
+def zones() -> object:
+    """Return polygon geometry as GeoJSON."""
+
+    try:
+        polygon = load_polygon()
+    except ValueError as exc:
+        return error_response(str(exc))
+    if polygon is None:
+        return error_response("Файл GEO.kml не найден. Поместите его в backend/data/.", 404)
+    geojson_polygon = json.loads(json.dumps(polygon.__geo_interface__))
+    return jsonify({"ok": True, "polygon": geojson_polygon})
+
+
+@app.route("/roads", methods=["GET"])
+def roads() -> object:
+    """Return road lines as GeoJSON feature collection."""
+
+    try:
+        lines = load_lines()
+    except ValueError as exc:
+        return error_response(str(exc))
+    if not lines:
+        return error_response("Файл RoadCity.kml не найден. Поместите его в backend/data/.", 404)
+    features = []
+    for segment in lines:
+        features.append(
+            {
+                "type": "Feature",
+                "id": segment.id,
+                "geometry": json.loads(json.dumps(segment.geometry.__geo_interface__)),
+                "properties": {
+                    "id": segment.id,
+                    "name": segment.id,
+                    "length_m": round(segment.length_m, 2),
+                },
+            }
+        )
+    return jsonify({"ok": True, "features": features})
+
+
+@app.route("/grid", methods=["POST"])
+def grid() -> object:
+    """Generate a grid inside the polygon."""
+
+    payload = request.get_json(force=True)
+    rows = int(payload.get("rows", CONFIG.grid_default_rows))
+    cols = int(payload.get("cols", CONFIG.grid_default_cols))
+    try:
+        polygon = load_polygon()
+    except ValueError as exc:
+        return error_response(str(exc))
+    if polygon is None:
+        return error_response("Полигон не загружен. Добавьте GEO.kml и попробуйте снова.", 400)
+    cells = build_grid(polygon, rows, cols)
+    STATE["grid"] = cells
+    logger.info("Сформирована сетка %sx%s, активных клеток %s", rows, cols, len(cells))
+    features = [cell.to_geojson() for cell in cells]
+    return jsonify({"ok": True, "cells": features})
+
+
+@app.route("/assign", methods=["POST"])
+def assign() -> object:
+    """Assign grid cells to tractors."""
+
+    payload = request.get_json(force=True)
+    tractors = int(payload.get("tractors", 1))
+    strategy = payload.get("strategy", "compact")
+    cells: List[GridCell] = STATE.get("grid", [])  # type: ignore
+    try:
+        result = assign_cells(cells, tractors, strategy)
+    except ValueError as exc:
+        return error_response(str(exc))
+    STATE["assignments"] = result
+    logger.info("Назначено %s зон", len(result.zones))
+    return jsonify({"ok": True, "zones": result.zones, "colors": result.colors})
+
+
+@app.route("/routes/preview", methods=["POST"])
+def route_preview() -> object:
+    """Build preview route for a tractor."""
+
+    payload = request.get_json(force=True)
+    tractor_id = payload.get("tractorId")
+    line_ids = payload.get("lineIds", [])
+    base = payload.get("base", [])
+    router_name = payload.get("router", CONFIG.default_router)
+    return_to_base = payload.get("return_to_base", CONFIG.return_to_base_default)
+    if not base:
+        return error_response("Укажите базовую точку вида [широта, долгота].")
+    base_point = Point(base[1], base[0])
+    router_url, api_key = select_router(router_name)
+    try:
+        segments = load_lines()
+    except ValueError as exc:
+        return error_response(str(exc))
+    filtered_segments = [seg for seg in segments if seg.id in line_ids]
+    if not filtered_segments:
+        return error_response("Не найдены линии для предварительного маршрута.")
+    route_segments = [
+        RouteSegment(line_id=segment.id, geometry=segment.geometry, length_m=segment.length_m)
+        for segment in filtered_segments
+    ]
+    geojson_route, distance_km = build_preview_route(
+        route_segments,
+        base_point,
+        router_url,
+        api_key,
+        return_to_base,
+    )
+    return jsonify(
+        {
+            "ok": True,
+            "tractorId": tractor_id,
+            "route": geojson_route,
+            "distance_km": distance_km,
+        }
+    )
+
+
+@app.route("/routes/build_all", methods=["POST"])
+def routes_build_all() -> object:
+    """Build routes for all tractors."""
+
+    payload = request.get_json(force=True)
+    assignments_data = payload.get("assignments")
+    if not assignments_data:
+        assignment_result: AssignmentResult = STATE.get("assignments")  # type: ignore
+        if not assignment_result:
+            return error_response("Сначала выполните /assign.")
+        assignments_data = assignment_result.zones
+        colors = assignment_result.colors
+    else:
+        colors = {int(item["tractorId"]): item.get("color", "#1E88E5") for item in assignments_data}
+    base = payload.get("base", [])
+    router_name = payload.get("router", CONFIG.default_router)
+    return_to_base = payload.get("return_to_base", CONFIG.return_to_base_default)
+    limit_km = float(payload.get("limit_km", CONFIG.route_distance_limit_km))
+    if not base:
+        return error_response("Укажите координаты базы.")
+    base_point = Point(base[1], base[0])
+    router_url, api_key = select_router(router_name)
+    try:
+        segments = load_lines()
+    except ValueError as exc:
+        return error_response(str(exc))
+    grid_cells: List[GridCell] = STATE.get("grid", [])  # type: ignore
+    if not grid_cells:
+        return error_response("Сетка не построена. Выполните /grid перед маршрутизацией.")
+    routes = build_routes_for_assignments(
+        segments,
+        grid_cells,
+        assignments_data,
+        colors,
+        base_point,
+        router_url,
+        api_key,
+        return_to_base,
+    )
+    filtered_routes = [route for route in routes if route.distance_km <= limit_km]
+    logger.info("Построено %s маршрутов", len(filtered_routes))
+    STATE["routes"] = filtered_routes
+    response_routes = [
+        {
+            "tractorId": route.tractor_id,
+            "color": route.color,
+            "distance_km": route.distance_km,
+            "line_count": len(route.lines),
+            "route_geojson": route.route_geojson,
+        }
+        for route in filtered_routes
+    ]
+    return jsonify({"ok": True, "routes": response_routes})
+
+
+@app.route("/export/kml", methods=["GET"])
+def export_kml() -> object:
+    """Export routes to a KML file."""
+
+    routes: List = STATE.get("routes", [])  # type: ignore
+    if not routes:
+        return error_response("Маршруты не построены. Выполните /routes/build_all.")
+    path = save_kml(routes)
+    return jsonify({"ok": True, "path": str(path)})
+
+
+@app.route("/export/geojson", methods=["GET"])
+def export_geojson() -> object:
+    """Export routes to GeoJSON."""
+
+    routes: List = STATE.get("routes", [])  # type: ignore
+    if not routes:
+        return error_response("Маршруты не построены. Выполните /routes/build_all.")
+    path = save_geojson(routes)
+    return jsonify({"ok": True, "path": str(path)})
+
+
+@app.route("/export/static", methods=["GET"])
+def export_static() -> object:
+    """Return static map URL for the current polygon."""
+
+    try:
+        polygon = load_polygon()
+    except ValueError as exc:
+        return error_response(str(exc))
+    if polygon is None:
+        return error_response("Полигон не загружен.")
+    minx, miny, maxx, maxy = polygon.bounds
+    center = polygon.centroid
+    url = export_static_map_url(
+        {"lat": center.y, "lon": center.x},
+        [minx, miny, maxx, maxy],
+    )
+    return jsonify({"ok": True, "url": url})
+
+
+@app.route("/sessions/save", methods=["POST"])
+def sessions_save() -> object:
+    """Persist current session to disk."""
+
+    payload = request.get_json(force=True)
+    name = payload.get("name", "session")
+    session_data = {
+        "assignments": getattr(STATE.get("assignments"), "zones", []),
+        "colors": getattr(STATE.get("assignments"), "colors", {}),
+        "routes": [
+            {
+                "tractorId": route.tractor_id,
+                "color": route.color,
+                "distance_km": route.distance_km,
+                "route_geojson": route.route_geojson,
+            }
+            for route in STATE.get("routes", [])
+        ],
+    }
+    path = SESSIONS_DIR / f"{name}.json"
+    with path.open("w", encoding="utf-8") as handle:
+        json.dump(session_data, handle, ensure_ascii=False, indent=2)
+    logger.info("Сессия сохранена: %s", path)
+    return jsonify({"ok": True, "path": str(path)})
+
+
+@app.route("/sessions/list", methods=["GET"])
+def sessions_list() -> object:
+    """List available sessions."""
+
+    sessions = [file.name for file in SESSIONS_DIR.glob("*.json")]
+    return jsonify({"ok": True, "sessions": sessions})
+
+
+@app.route("/sessions/load", methods=["POST"])
+def sessions_load() -> object:
+    """Load a session from disk."""
+
+    payload = request.get_json(force=True)
+    name = payload.get("name")
+    if not name:
+        return error_response("Укажите имя сессии.")
+    path = SESSIONS_DIR / name
+    if not path.exists():
+        return error_response("Сессия не найдена.", 404)
+    with path.open("r", encoding="utf-8") as handle:
+        data = json.load(handle)
+    STATE["assignments"] = AssignmentResult(
+        zones=data.get("assignments", []),
+        colors=data.get("colors", {}),
+    )
+    STATE["routes"] = []
+    logger.info("Сессия %s загружена", name)
+    return jsonify({"ok": True, "data": data})
+
+
+if __name__ == "__main__":
+    logger.info("Запуск Flask сервера на %s:%s", CONFIG.flask_host, CONFIG.flask_port)
+    app.run(host=CONFIG.flask_host, port=CONFIG.flask_port)
