@@ -36,6 +36,8 @@ For automatic distribution, select the workers and review the proposed groups be
 
 The estimate starts at the first work line and follows the selection order. OSRM estimates travel between sections and supplies driving times where its route closely follows a work line. Other work lines use the configured working speed (`MAPKITYA_WORK_SPEED_KMH`, 8 km/h by default). A round trip counts both traversals. Set `OSRM_BASE_URL` to choose the OSRM provider. If a required connection is unavailable, retry when the provider can reach it.
 
+Open **Analytics** to review assigned, in-progress, and completed task counts by executor, along with the GPS work coverage for each task. Completion status and measured coverage can differ. For example, a completed task can show less than 100% coverage.
+
 Road selection loads OpenStreetMap data for the visible area, up to 3 km per side. Zoom in if the area is too large or the result is cut off. Drawing remains available if the road-data service is busy. Set `DISPATCH_OVERPASS_URL` to use a different Overpass endpoint. Set `DISPATCH_ROADS_SNAPSHOT` to a local OpenStreetMap GeoJSON file containing a `FeatureCollection`, its WGS84 `bbox`, and `LineString` road features. The site labels sections loaded from this snapshot.
 
 ## Mobile worker portal
@@ -47,9 +49,11 @@ Open the [worker portal](http://127.0.0.1:5000/worker/) using the server address
 1. Open the `app` directory in Android Studio with JDK 17 and Android SDK 35.
 2. Set `YANDEX_MAPKIT_KEY` in the local `app/local.properties` file or as a Gradle property. Use a valid Yandex MapKit key with driving route access enabled. The build embeds the key in the Android app.
 3. Keep the default address `http://10.0.2.2:5000/` for the emulator. To use another address, set `BACKEND_BASE_URL` in the same place. Use HTTPS for `release` builds.
-4. Run the debug build from Android Studio. Sign in with the worker access code and open an assignment. Allow location access while using the app to use the phone's position.
+4. Run the debug build from Android Studio. Sign in with the worker access code and open an assignment. Allow precise location access while using the app to measure work coverage.
 
 Tap **Start work** to build the outbound driving route in the app with Yandex MapKit. For a round trip, tap **Start return leg** after finishing the outbound leg. The app reverses the outbound geometry locally, including connections between work sections. Tap **Complete work** after the last required leg. If route building fails, check the phone's internet connection and the MapKit key's driving route access, then retry from the app.
+
+Keep the Android app visible during active work to record GPS coverage. The app counts travel along assigned work lines. It counts repeated coverage on the same leg once. For a round trip, the outbound and return legs are measured separately and each contributes half of the total percentage. The app processes GPS readings locally and syncs only the resulting work-coverage ranges to the server.
 
 The phone also needs a connection to the MapKiTYa server to receive assignments and sync status. Keep the portal or Android app open for live updates.
 
