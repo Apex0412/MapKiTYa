@@ -4,6 +4,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -17,6 +18,7 @@ from tempfile import NamedTemporaryFile
 
 from flask import Blueprint, Flask, current_app, jsonify, redirect, request, session, url_for
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from dispatch_estimate import EstimateUnavailable, InvalidEstimate, estimate_time
 from utils import DATA_DIR
@@ -27,6 +29,8 @@ worker_blueprint = Blueprint("worker_api", __name__, url_prefix="/api/worker")
 pages_blueprint = Blueprint("dispatch_pages", __name__)
 
 CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+USERNAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{2,63}")
+WORKER_PASSWORD_HASH = "scrypt:32768:8:3"
 LOGIN_LIMIT = 10
 LOGIN_WINDOW = 300
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
@@ -80,12 +84,22 @@ TASK_ROUTE_COLUMNS = {
     "progress_return": "TEXT NOT NULL DEFAULT '[]'",
 }
 
+EXECUTOR_ACCOUNT_COLUMNS = {
+    "archived_at": "TEXT",
+    "username": "TEXT COLLATE NOCASE",
+    "password_hash": "TEXT",
+    "credential_version": "INTEGER NOT NULL DEFAULT 0",
+}
+EXECUTOR_FIELDS = "id, name, username, password_hash, code_digest, credential_version"
+
 
 @dataclass(frozen=True)
 class DispatchStore:
     database: Path
     secret: bytes
     password_digest: bytes
+    dispatcher_username: str
+    dummy_worker_hash: str
     planner: Callable[[list[dict], list[int]], list[dict]] | None
 
     def digest(self, role: str, credential: str) -> bytes:
@@ -129,6 +143,7 @@ def private_value(path: Path, generate) -> str:
 def register_dispatch_api(app: Flask, register_roads=None, plan_assignments=None) -> None:
     """Initialize private local state and attach dispatch pages and APIs."""
 
+    dispatcher_username = normalize_username(os.getenv("MAPKITYA_DISPATCH_USERNAME", "").strip() or "dispatcher")
     database_override = os.getenv("MAPKITYA_DISPATCH_DB")
     state_override = os.getenv("MAPKITYA_DISPATCH_STATE_DIR")
     if state_override:
@@ -146,8 +161,14 @@ def register_dispatch_api(app: Flask, register_roads=None, plan_assignments=None
 
     with database(database_path, write=True) as connection:
         executor_columns = {column["name"] for column in connection.execute("PRAGMA table_info(executors)")}
-        if "archived_at" not in executor_columns:
-            connection.execute("ALTER TABLE executors ADD COLUMN archived_at TEXT")
+        for name, definition in EXECUTOR_ACCOUNT_COLUMNS.items():
+            if name not in executor_columns:
+                connection.execute(f"ALTER TABLE executors ADD COLUMN {name} {definition}")
+        connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS executors_username_unique ON executors(username COLLATE NOCASE)")
+        if connection.execute(
+            "SELECT 1 FROM executors WHERE username = ? AND archived_at IS NULL", (dispatcher_username,)
+        ).fetchone():
+            raise ValueError("The configured dispatcher username is already used by an executor.")
         task_columns = {column["name"] for column in connection.execute("PRAGMA table_info(tasks)")}
         for name, definition in TASK_ROUTE_COLUMNS.items():
             if name not in task_columns:
@@ -160,12 +181,22 @@ def register_dispatch_api(app: Flask, register_roads=None, plan_assignments=None
 
     if len(secret) < 32 or not 1 <= len(password) <= 512:
         raise ValueError("Dispatch session secret or dispatcher password has an invalid size.")
-    app.extensions["mapkitya_dispatch"] = DispatchStore(database_path, secret, password_digest, plan_assignments)
+    app.extensions["mapkitya_dispatch"] = DispatchStore(
+        database=database_path,
+        secret=secret,
+        password_digest=password_digest,
+        dispatcher_username=dispatcher_username,
+        dummy_worker_hash=generate_password_hash(secrets.token_urlsafe(18), method=WORKER_PASSWORD_HASH),
+        planner=plan_assignments,
+    )
     app.secret_key = secret
     app.config.update(
         SESSION_COOKIE_NAME="mapkitya_dispatch",
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Strict",
+        SESSION_COOKIE_SECURE=app.config["SESSION_COOKIE_SECURE"]
+        or os.getenv("MAPKITYA_DISPATCH_SECURE_COOKIE", "").strip().lower() in {"1", "true", "yes"},
+        SESSION_REFRESH_EACH_REQUEST=False,
         PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
     )
     app.register_error_handler(HTTPException, api_http_error)
@@ -251,6 +282,50 @@ def field_text(value, label: str, limit: int, required: bool = True) -> str:
     return value
 
 
+def normalize_username(value) -> str:
+    if not isinstance(value, str) or not USERNAME_PATTERN.fullmatch(value.strip()):
+        raise InvalidInput("Usernames need 3 to 64 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit.")
+    return value.strip().lower()
+
+
+def executor_username(value) -> str:
+    username = normalize_username(value)
+    if username == store().dispatcher_username:
+        raise InvalidInput("Choose a username other than the dispatcher username.")
+    return username
+
+
+def validated_password(value, label: str = "Password", minimum: int = 1) -> str:
+    if not isinstance(value, str) or not minimum <= len(value) <= 128 or not value.strip():
+        raise InvalidInput(f"{label} must use {minimum} to 128 characters.")
+    try:
+        value.encode()
+    except UnicodeError as exc:
+        raise InvalidInput(f"{label} contains invalid characters.") from exc
+    return value
+
+
+def normalized_code(value) -> str | None:
+    if not isinstance(value, str) or not 1 <= len(value) <= 64:
+        return None
+    code = "".join(value.upper().replace("-", "").split())
+    return code if len(code) == 12 and all(character in CODE_ALPHABET for character in code) else None
+
+
+def executor_account(connection: sqlite3.Connection, executor_id) -> sqlite3.Row | None:
+    return connection.execute(
+        f"SELECT {EXECUTOR_FIELDS} FROM executors WHERE id = ? AND archived_at IS NULL",
+        (executor_id,),
+    ).fetchone()
+
+
+def executor_profile(row: sqlite3.Row) -> dict:
+    return {
+        "id": row["id"], "name": row["name"], "username": row["username"],
+        "credential_mode": "password" if row["password_hash"] is not None else "code",
+    }
+
+
 def require_role(role: str):
     def decorate(handler):
         @wraps(handler)
@@ -270,11 +345,11 @@ require_worker = require_role("worker")
 
 
 def role_error(role: str):
-    if role == "worker" and session.get("role") == role:
-        refresh_worker_session()
     actual_role = session.get("role")
     if actual_role != role:
         return fail("Sign in to continue.", 401 if not actual_role else 403)
+    if role == "worker" and session_worker_account() is None:
+        return fail("Sign in to continue.", 401)
     return None
 
 
@@ -306,32 +381,52 @@ def login_attempt(role: str):
     return None
 
 
-def sign_in(role: str, name: str, executor_id: int | None = None):
+def sign_in(role: str, name: str, executor: sqlite3.Row | None = None):
     session.clear()
     session.permanent = True
     session.update(role=role, name=name)
-    if executor_id is not None:
-        session["executor_id"] = executor_id
-    return jsonify(ok=True, authenticated=True, name=name)
+    if executor is not None:
+        sync_worker_identity(executor)
+    return authenticated_session(executor)
+
+
+def authenticated_session(executor: sqlite3.Row | None):
+    if executor is not None:
+        result = executor_profile(executor)
+        result.pop("id")
+    else:
+        result = {"name": session["name"], "username": store().dispatcher_username}
+    return jsonify(ok=True, authenticated=True, **result)
 
 
 def session_status(role: str):
-    if role == "worker" and session.get("role") == role:
-        refresh_worker_session()
-    if session.get("role") == role:
-        return jsonify(ok=True, authenticated=True, name=session["name"])
-    return jsonify(ok=True, authenticated=False)
+    if session.get("role") != role:
+        return jsonify(ok=True, authenticated=False)
+    executor = session_worker_account() if role == "worker" else None
+    if role == "worker" and executor is None:
+        return jsonify(ok=True, authenticated=False)
+    return authenticated_session(executor)
 
 
-def refresh_worker_session() -> None:
+def current_worker_account(connection: sqlite3.Connection) -> sqlite3.Row | None:
+    row = executor_account(connection, session.get("executor_id"))
+    if row is None or row["credential_version"] != session.get("credential_version", 0):
+        # A late poll carrying an old cookie must not replace a newly issued cookie.
+        return None
+    return row
+
+
+def sync_worker_identity(row: sqlite3.Row) -> None:
+    profile = executor_profile(row)
+    executor_id = profile.pop("id")
+    identity = {**profile, "executor_id": executor_id, "credential_version": row["credential_version"]}
+    if any(key not in session or session[key] != value for key, value in identity.items()):
+        session.update(identity)
+
+
+def session_worker_account() -> sqlite3.Row | None:
     with database(store().database) as connection:
-        row = connection.execute(
-            "SELECT name FROM executors WHERE id = ? AND archived_at IS NULL", (session.get("executor_id"),)
-        ).fetchone()
-    if row is None:
-        session.clear()
-    elif session.get("name") != row["name"]:
-        session["name"] = row["name"]
+        return current_worker_account(connection)
 
 
 def sign_out(role: str):
@@ -372,16 +467,22 @@ def dispatcher_login():
     limited = login_attempt("dispatcher")
     if limited is not None:
         return limited
-    password = payload().get("password")
+    data = payload()
+    password = data.get("password")
     if not isinstance(password, str) or not 1 <= len(password) <= 512:
         return fail("Enter the dispatcher password.")
     dispatch = store()
+    entered_username = data.get("username")
+    username = dispatch.dispatcher_username
+    if entered_username is not None and not (isinstance(entered_username, str) and not entered_username.strip()):
+        username = normalize_username(entered_username)
     try:
         digest = dispatch.digest("dispatcher", password)
     except UnicodeError:
-        return fail("The dispatcher password is incorrect.", 401)
-    if not hmac.compare_digest(digest, dispatch.password_digest):
-        return fail("The dispatcher password is incorrect.", 401)
+        return fail("The dispatcher credentials are incorrect.", 401)
+    password_matches = hmac.compare_digest(digest, dispatch.password_digest)
+    if not password_matches or username != dispatch.dispatcher_username:
+        return fail("The dispatcher credentials are incorrect.", 401)
     return sign_in("dispatcher", "Dispatcher")
 
 
@@ -390,21 +491,33 @@ def worker_login():
     limited = login_attempt("worker")
     if limited is not None:
         return limited
-    raw_code = payload().get("code")
-    if not isinstance(raw_code, str) or not 1 <= len(raw_code) <= 64:
-        return fail("Enter your executor code.")
-    code = "".join(raw_code.upper().replace("-", "").split())
-    if len(code) != 12 or any(char not in CODE_ALPHABET for char in code):
-        return fail("The executor code is incorrect.", 401)
+    data = payload()
+    if "code" in data and ("username" in data or "password" in data):
+        return fail("Use either username and password or the legacy code.")
     dispatch = store()
     with database(dispatch.database) as connection:
-        executor = connection.execute(
-            "SELECT id, name FROM executors WHERE code_digest = ? AND archived_at IS NULL",
-            (dispatch.digest("worker", code),),
-        ).fetchone()
+        if "code" in data:
+            code = normalized_code(data["code"])
+            if code is None:
+                return fail("The executor credentials are incorrect.", 401)
+            executor = connection.execute(
+                f"SELECT {EXECUTOR_FIELDS} FROM executors WHERE code_digest = ? AND archived_at IS NULL AND password_hash IS NULL",
+                (dispatch.digest("worker", code),),
+            ).fetchone()
+        else:
+            username = normalize_username(data.get("username"))
+            password = validated_password(data.get("password"))
+            executor = connection.execute(
+                f"SELECT {EXECUTOR_FIELDS} FROM executors WHERE username = ? AND archived_at IS NULL AND password_hash IS NOT NULL",
+                (username,),
+            ).fetchone()
+    if "code" not in data:
+        candidate_hash = executor["password_hash"] if executor is not None else dispatch.dummy_worker_hash
+        if not check_password_hash(candidate_hash, password):
+            executor = None
     if executor is None:
-        return fail("The executor code is incorrect.", 401)
-    return sign_in("worker", executor["name"], executor["id"])
+        return fail("The executor credentials are incorrect.", 401)
+    return sign_in("worker", executor["name"], executor)
 
 
 @dispatch_blueprint.post("/logout")
@@ -421,15 +534,60 @@ def worker_logout():
 @require_dispatcher
 def list_executors():
     with database(store().database) as connection:
-        executors = connection.execute("SELECT id, name FROM executors WHERE archived_at IS NULL ORDER BY id").fetchall()
-    return jsonify(ok=True, executors=[dict(executor) for executor in executors])
+        executors = connection.execute(
+            "SELECT id, name, username, password_hash FROM executors WHERE archived_at IS NULL ORDER BY id"
+        ).fetchall()
+    return jsonify(ok=True, executors=[executor_profile(executor) for executor in executors])
+
+
+def username_used(connection: sqlite3.Connection, username: str, current_id: int = 0) -> bool:
+    return connection.execute(
+        "SELECT 1 FROM executors WHERE username = ? AND id <> ?", (username, current_id)
+    ).fetchone() is not None
+
+
+def save_executor_account(
+    connection: sqlite3.Connection, executor_id: int, name: str, username: str | None, password_hash: str | None,
+) -> sqlite3.Row:
+    connection.execute(
+        """UPDATE executors SET name = ?, username = ?, password_hash = COALESCE(?, password_hash),
+                  credential_version = credential_version + ? WHERE id = ?""",
+        (name, username, password_hash, int(password_hash is not None), executor_id),
+    )
+    return executor_account(connection, executor_id)
+
+
+def executor_response(row: sqlite3.Row, temporary_password: str | None = None, status: int = 200):
+    result = {"ok": True, "executor": executor_profile(row)}
+    if temporary_password is not None:
+        result["temporary_password"] = temporary_password
+    return jsonify(result), status
 
 
 @dispatch_blueprint.post("/executors")
 @require_dispatcher
 def add_executor():
-    name = field_text(payload().get("name"), "Name", 100)
+    data = payload()
+    name = field_text(data.get("name"), "Name", 100)
     dispatch = store()
+    if "username" in data or "password" in data:
+        username = executor_username(data.get("username"))
+        supplied_password = data.get("password")
+        temporary_password = None
+        if supplied_password is None or isinstance(supplied_password, str) and not supplied_password.strip():
+            temporary_password = secrets.token_urlsafe(18)
+        password = temporary_password or validated_password(supplied_password, minimum=8)
+        password_hash = generate_password_hash(password, method=WORKER_PASSWORD_HASH)
+        with database(dispatch.database, write=True) as connection:
+            if username_used(connection, username):
+                return fail("This username is already in use.", 409)
+            insert = connection.execute(
+                "INSERT INTO executors (name, code_digest, username, password_hash) VALUES (?, ?, ?, ?)",
+                (name, secrets.token_bytes(32), username, password_hash),
+            )
+            executor = executor_account(connection, insert.lastrowid)
+        return executor_response(executor, temporary_password, 201)
+
     with database(dispatch.database, write=True) as connection:
         for _ in range(3):
             code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(12))
@@ -439,23 +597,101 @@ def add_executor():
             )
             if insert.rowcount:
                 formatted_code = "-".join(code[index:index + 4] for index in range(0, 12, 4))
-                return jsonify(ok=True, executor={"id": insert.lastrowid, "name": name}, code=formatted_code), 201
+                executor = executor_account(connection, insert.lastrowid)
+                return jsonify(ok=True, executor=executor_profile(executor), code=formatted_code), 201
     return fail("Could not create an executor code. Try again.", 503)
 
 
 @dispatch_blueprint.patch("/executors/<int:executor_id>")
 @require_dispatcher
-def rename_executor(executor_id: int):
+def edit_executor(executor_id: int):
     if not 0 < executor_id < 2**63:
         return fail("Executor not found.", 404)
-    name = field_text(payload().get("name"), "Name", 100)
+    data = payload()
+    name = field_text(data["name"], "Name", 100) if "name" in data else None
+    username = executor_username(data["username"]) if "username" in data else None
+    reset = data.get("reset_password", False)
+    if type(reset) is not bool or reset and "password" in data:
+        return fail("Choose either a new password or a generated password.")
+    temporary_password = secrets.token_urlsafe(18) if reset else None
+    password = temporary_password
+    if "password" in data:
+        password = validated_password(data["password"], minimum=8)
+    new_hash = generate_password_hash(password, method=WORKER_PASSWORD_HASH) if password is not None else None
+    if name is None and username is None and new_hash is None:
+        return fail("Send an account change.")
     with database(store().database, write=True) as connection:
-        edit = connection.execute(
-            "UPDATE executors SET name = ? WHERE id = ? AND archived_at IS NULL", (name, executor_id)
-        )
-        if not edit.rowcount:
+        executor = executor_account(connection, executor_id)
+        if executor is None:
             return fail("Executor not found.", 404)
-    return jsonify(ok=True, executor={"id": executor_id, "name": name})
+        if username is not None and username_used(connection, username, executor_id):
+            return fail("This username is already in use.", 409)
+        selected_username = username or executor["username"]
+        if new_hash is not None and selected_username is None:
+            return fail("Choose an executor username before setting a password.")
+        updated = save_executor_account(connection, executor_id, name or executor["name"], selected_username, new_hash)
+    return executor_response(updated, temporary_password)
+
+
+@worker_blueprint.get("/profile")
+@require_worker
+def worker_profile():
+    with database(store().database) as connection:
+        executor = current_worker_account(connection)
+    if executor is None:
+        return fail("Sign in to continue.", 401)
+    return jsonify(ok=True, profile=executor_profile(executor))
+
+
+def current_credential_matches(executor: sqlite3.Row, data: dict) -> bool:
+    if executor["password_hash"] is None:
+        code = normalized_code(data.get("current_code"))
+        return code is not None and hmac.compare_digest(store().digest("worker", code), executor["code_digest"])
+    try:
+        password = validated_password(data.get("current_password"), "Current password")
+    except InvalidInput:
+        return False
+    return check_password_hash(executor["password_hash"], password)
+
+
+@worker_blueprint.patch("/profile")
+@require_worker
+def edit_worker_profile():
+    data = payload()
+    name = field_text(data["name"], "Name", 100) if "name" in data else None
+    username = executor_username(data["username"]) if "username" in data else None
+    password = validated_password(data["password"], minimum=8) if "password" in data else None
+    if name is None and username is None and password is None:
+        return fail("Send an account change.")
+    if "current_code" in data and "current_password" in data:
+        return fail("Send only one current credential.")
+    with database(store().database) as connection:
+        original = current_worker_account(connection)
+    if original is None:
+        return fail("Sign in to continue.", 401)
+    sensitive = password is not None or username is not None and username != original["username"]
+    if sensitive:
+        limited = login_attempt(f"worker-profile:{original['id']}")
+        if limited is not None:
+            return limited
+        if not current_credential_matches(original, data):
+            return jsonify(ok=False, error="The current credential is incorrect.", error_code="current_credential_incorrect"), 401
+    new_hash = generate_password_hash(password, method=WORKER_PASSWORD_HASH) if password is not None else None
+    with database(store().database, write=True) as connection:
+        executor = current_worker_account(connection)
+        if executor is None:
+            return fail("Sign in to continue.", 401)
+        if username is not None and executor["username"] not in (username, original["username"]):
+            return fail("Your account changed. Reload your profile and try again.", 409)
+        if username is not None and username_used(connection, username, executor["id"]):
+            return fail("This username is already in use.", 409)
+        selected_username = username or executor["username"]
+        if password is not None and selected_username is None:
+            return fail("Choose a username before setting a password.")
+        updated = save_executor_account(connection, executor["id"], name or executor["name"], selected_username, new_hash)
+    if new_hash is not None:
+        sync_worker_identity(updated)
+    return jsonify(ok=True, profile=executor_profile(updated))
 
 
 @dispatch_blueprint.delete("/executors/<int:executor_id>")
@@ -725,16 +961,18 @@ def create_task_batch():
 def list_worker_tasks():
     with database(store().database) as connection:
         rows = connection.execute(
-            f"{TASK_QUERY} WHERE tasks.executor_id = ? AND executors.archived_at IS NULL ORDER BY tasks.id DESC",
-            (session["executor_id"],),
+            f"""{TASK_QUERY} WHERE tasks.executor_id = ? AND executors.credential_version = ?
+               AND executors.archived_at IS NULL ORDER BY tasks.id DESC""",
+            (session["executor_id"], session.get("credential_version", 0)),
         ).fetchall()
     return jsonify(ok=True, tasks=[task_data(row) for row in rows])
 
 
 def owned_task(connection: sqlite3.Connection, task_id: int):
     return connection.execute(
-        f"{TASK_QUERY} WHERE tasks.id = ? AND tasks.executor_id = ? AND executors.archived_at IS NULL",
-        (task_id, session["executor_id"]),
+        f"""{TASK_QUERY} WHERE tasks.id = ? AND tasks.executor_id = ? AND executors.credential_version = ?
+           AND executors.archived_at IS NULL""",
+        (task_id, session["executor_id"], session.get("credential_version", 0)),
     ).fetchone()
 
 
