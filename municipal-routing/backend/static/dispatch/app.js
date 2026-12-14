@@ -14,6 +14,8 @@ const apiMessages = {
   "One or more executors were not found.": "Не все исполнители найдены. Обновите страницу и выберите исполнителей снова.",
   "OpenStreetMap roads are temporarily unavailable.": "Дорожные данные OpenStreetMap временно недоступны.",
   "The OpenStreetMap road query timed out.": "OpenStreetMap не ответил вовремя. Попробуйте ещё раз.",
+  "Name must use at most 100 characters.": "Имя не может быть длиннее 100 символов.",
+  "Enter name.": "Введите имя исполнителя.",
 };
 const state = {
   map: null,
@@ -33,12 +35,15 @@ const state = {
   planRevision: 0,
   plan: null,
   savingPlan: false,
+  managedExecutor: null,
+  savingExecutor: false,
+  needsReplacement: false,
 };
 
-async function request(path, payload) {
+async function request(path, payload, method = "POST") {
   const options = { headers: { Accept: "application/json" } };
   if (payload !== undefined) {
-    options.method = "POST";
+    options.method = method;
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(payload);
   }
@@ -48,7 +53,10 @@ async function request(path, payload) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data.ok === false) {
     const detail = [data.error, data.message].find((item) => typeof item === "string");
-    throw new Error(apiMessages[detail] || detail || `Ошибка сервера (${response.status})`);
+    throw Object.assign(new Error(apiMessages[detail] || detail || `Ошибка сервера (${response.status})`), {
+      status: response.status,
+      data,
+    });
   }
   return data;
 }
@@ -339,6 +347,7 @@ async function refreshExecutors() {
     if (state.sessionGeneration !== generation) return;
     state.executors = executors;
     renderExecutors();
+    if (!byId("manage-executor-overview").hidden) renderManagedExecutors();
   } catch (error) {
     if (state.sessionGeneration === generation) message(byId("task-message"), error.message, true);
   }
@@ -524,15 +533,19 @@ byId("show-compose").addEventListener("click", () => openView("compose"));
 byId("show-tasks").addEventListener("click", () => openView("tasks"));
 byId("refresh-tasks").addEventListener("click", refreshTasks);
 
-byId("open-executor").addEventListener("click", () => {
+function openExecutorForm() {
   byId("executor-form").reset();
   byId("executor-form").hidden = false;
   byId("executor-result").hidden = true;
   byId("executor-code").textContent = "";
+  message(byId("copy-code-message"), "");
   message(byId("executor-message"), "");
   byId("executor-dialog").showModal();
   byId("executor-name").focus();
-});
+}
+
+byId("open-executor").addEventListener("click", openExecutorForm);
+byId("manage-executor-add").addEventListener("click", openExecutorForm);
 for (const id of ["close-executor", "done-executor"]) {
   byId(id).addEventListener("click", () => byId("executor-dialog").close());
 }
@@ -544,11 +557,15 @@ byId("executor-form").addEventListener("submit", async (event) => {
     return;
   }
   const submit = event.submitter;
+  const close = byId("close-executor");
   submit.disabled = true;
+  close.disabled = true;
   try {
     const { executor, code } = await request("/api/dispatch/executors", { name });
     state.executors.push(executor);
     renderExecutors(executor.id);
+    renderManagedExecutors();
+    clearPlan();
     byId("executor-form").hidden = true;
     byId("executor-result").hidden = false;
     byId("executor-code").textContent = code;
@@ -557,7 +574,172 @@ byId("executor-form").addEventListener("submit", async (event) => {
     message(byId("executor-message"), error.message, true);
   } finally {
     submit.disabled = false;
+    close.disabled = false;
   }
+});
+
+byId("copy-executor-code").addEventListener("click", async () => {
+  const code = byId("executor-code");
+  try {
+    await navigator.clipboard.writeText(code.textContent);
+    message(byId("copy-code-message"), "Код скопирован.");
+  } catch {
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(code);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    message(byId("copy-code-message"), "Код выделен. Скопируйте его вручную.");
+  }
+});
+
+byId("executor-dialog").addEventListener("close", () => {
+  byId("executor-code").textContent = "";
+  message(byId("copy-code-message"), "");
+});
+byId("executor-dialog").addEventListener("cancel", (event) => {
+  if (byId("close-executor").disabled) event.preventDefault();
+});
+
+function renderManagedExecutors() {
+  const list = byId("managed-executor-list");
+  list.replaceChildren();
+  byId("executor-count").textContent = state.executors.length;
+  byId("managed-executor-empty").hidden = state.executors.length !== 0;
+  for (const executor of state.executors) {
+    const row = document.createElement("li");
+    const name = document.createElement("strong");
+    name.textContent = executor.name;
+    const controls = document.createElement("div");
+    const rename = button("Изменить", "text-button", () => openExecutorAction("rename", executor));
+    rename.setAttribute("aria-label", `Изменить: ${executor.name}`);
+    const archive = button("Удалить", "text-button remove-executor", () => openExecutorAction("archive", executor));
+    archive.setAttribute("aria-label", `Удалить: ${executor.name}`);
+    controls.append(rename, archive);
+    row.append(name, controls);
+    list.appendChild(row);
+  }
+}
+
+function showExecutorOverview() {
+  state.managedExecutor = null;
+  state.needsReplacement = false;
+  byId("manage-executor-overview").hidden = false;
+  byId("rename-executor-form").hidden = true;
+  byId("archive-executor-form").hidden = true;
+  renderManagedExecutors();
+}
+
+function openExecutorAction(action, executor) {
+  state.managedExecutor = executor;
+  byId("manage-executor-overview").hidden = true;
+  message(byId("manage-executor-message"), "");
+  if (action === "rename") {
+    byId("rename-executor-form").hidden = false;
+    byId("renamed-executor").value = executor.name;
+    byId("renamed-executor").focus();
+    return;
+  }
+  byId("archive-executor-form").hidden = false;
+  byId("replacement-controls").hidden = true;
+  byId("executor-replacement").required = false;
+  byId("executor-replacement").value = "";
+  byId("archive-executor-button").disabled = false;
+  byId("archive-executor-note").textContent = `Закрыть доступ для «${executor.name}»? Завершённые задания сохранятся в истории.`;
+  byId("archive-executor-form").querySelector("[data-management-cancel]").focus();
+}
+
+function showReplacement(count) {
+  state.needsReplacement = true;
+  const select = byId("executor-replacement");
+  const candidates = state.executors.filter((executor) => executor.id !== state.managedExecutor.id);
+  select.replaceChildren(new Option("Выберите исполнителя", ""));
+  for (const executor of candidates) select.appendChild(new Option(executor.name, executor.id));
+  byId("archive-executor-note").textContent = `Незавершённых заданий: ${count}. Передайте их другому исполнителю, чтобы закрыть доступ.`;
+  if (candidates.length) {
+    byId("replacement-controls").hidden = false;
+    select.required = true;
+  } else {
+    message(byId("manage-executor-message"), "Сначала добавьте другого исполнителя для этих заданий.", true);
+  }
+}
+
+function setExecutorBusy(busy) {
+  state.savingExecutor = busy;
+  const dialog = byId("manage-executor-dialog");
+  for (const control of dialog.querySelectorAll(".dialog-actions button, #renamed-executor, #executor-replacement, #close-executor-manager")) {
+    control.disabled = busy;
+  }
+  if (!busy && state.needsReplacement && !byId("executor-replacement").value) {
+    byId("archive-executor-button").disabled = true;
+  }
+}
+
+async function changeExecutor(method, payload) {
+  if (!state.managedExecutor || state.savingExecutor) return;
+  setExecutorBusy(true);
+  const id = state.managedExecutor.id;
+  const route = `/api/dispatch/executors/${id}`;
+  const archiving = method === "DELETE";
+  const feedback = byId("manage-executor-message");
+  message(feedback, archiving ? "Закрываем доступ…" : "Сохраняем изменения…");
+  try {
+    const result = await request(route, payload, method);
+    state.executors = archiving
+      ? state.executors.filter((executor) => executor.id !== id)
+      : state.executors.map((executor) => executor.id === id ? result.executor : executor);
+    renderExecutors();
+    clearPlan();
+    showExecutorOverview();
+    const reassigned = result.reassigned_count ? ` Передано заданий: ${result.reassigned_count}.` : "";
+    message(feedback, archiving ? `Доступ закрыт.${reassigned}` : "Имя исполнителя обновлено.");
+    byId("manage-executor-add").focus();
+    refreshTasks();
+  } catch (error) {
+    if (archiving && error.status === 409 && Number.isInteger(error.data?.unfinished_count)) {
+      message(feedback, "");
+      showReplacement(error.data.unfinished_count);
+    } else {
+      message(feedback, error.message, true);
+    }
+  } finally {
+    setExecutorBusy(false);
+    if (state.needsReplacement && !byId("replacement-controls").hidden) byId("executor-replacement").focus();
+  }
+}
+
+byId("manage-executors").addEventListener("click", () => {
+  showExecutorOverview();
+  message(byId("manage-executor-message"), "");
+  byId("manage-executor-dialog").showModal();
+  byId("manage-executor-add").focus();
+  refreshExecutors();
+});
+byId("close-executor-manager").addEventListener("click", () => byId("manage-executor-dialog").close());
+byId("manage-executor-dialog").addEventListener("cancel", (event) => {
+  if (state.savingExecutor) event.preventDefault();
+});
+for (const cancel of document.querySelectorAll("[data-management-cancel]")) {
+  cancel.addEventListener("click", () => {
+    showExecutorOverview();
+    message(byId("manage-executor-message"), "");
+    byId("manage-executor-add").focus();
+  });
+}
+byId("rename-executor-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const name = byId("renamed-executor").value.trim();
+  if (name) changeExecutor("PATCH", { name });
+  else message(byId("manage-executor-message"), "Введите имя исполнителя.", true);
+});
+byId("archive-executor-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const replacement = byId("executor-replacement").value;
+  if (state.needsReplacement && !replacement) return;
+  changeExecutor("DELETE", replacement ? { replacement_id: Number(replacement) } : {});
+});
+byId("executor-replacement").addEventListener("change", (event) => {
+  byId("archive-executor-button").disabled = !event.target.value;
 });
 
 function selectedPlanExecutors() {

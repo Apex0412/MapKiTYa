@@ -41,9 +41,12 @@
   <main class="workspace" id="dispatch-view" hidden>
     <div class="workspace-heading">
       <h1>Планирование работ</h1>
-      <div class="view-switch" aria-label="Раздел диспетчерской">
-        <button class="switch-button" id="show-compose" type="button" aria-pressed="true"><span class="ui-icon icon-plus" aria-hidden="true"></span>Создать</button>
-        <button class="switch-button" id="show-tasks" type="button" aria-pressed="false"><span class="ui-icon icon-list" aria-hidden="true"></span>Выданные</button>
+      <div class="workspace-actions">
+        <button id="manage-executors" type="button"><span class="ui-icon icon-people" aria-hidden="true"></span>Исполнители</button>
+        <div class="view-switch" aria-label="Раздел диспетчерской">
+          <button class="switch-button" id="show-compose" type="button" aria-pressed="true"><span class="ui-icon icon-plus" aria-hidden="true"></span>Создать</button>
+          <button class="switch-button" id="show-tasks" type="button" aria-pressed="false"><span class="ui-icon icon-list" aria-hidden="true"></span>Выданные</button>
+        </div>
       </div>
     </div>
 
@@ -157,8 +160,47 @@
     <div id="executor-result" hidden>
       <p>Передайте этот код исполнителю для входа. Сохраните код сейчас.</p>
       <p><code class="entry-code" id="executor-code"></code></p>
+      <button class="secondary" id="copy-executor-code" type="button">Скопировать код</button>
+      <p class="feedback" id="copy-code-message" role="status"></p>
       <button class="primary" id="done-executor" type="button">Готово</button>
     </div>
+  </dialog>
+
+  <dialog id="manage-executor-dialog" aria-labelledby="manage-executor-heading">
+    <div class="dialog-header">
+      <h2 id="manage-executor-heading">Исполнители</h2>
+      <button id="close-executor-manager" class="icon-button" type="button" aria-label="Закрыть">×</button>
+    </div>
+    <div id="manage-executor-overview">
+      <div class="executor-list-heading">
+        <h3>С доступом <span class="count" id="executor-count">0</span></h3>
+        <button id="manage-executor-add" class="text-button" type="button"><span class="ui-icon icon-plus" aria-hidden="true"></span>Добавить исполнителя</button>
+      </div>
+      <ul id="managed-executor-list" class="managed-executor-list"></ul>
+      <p class="managed-executor-empty" id="managed-executor-empty">Добавьте исполнителя, чтобы он мог получать задания.</p>
+    </div>
+    <form id="rename-executor-form" hidden>
+      <label for="renamed-executor">Имя или название бригады</label>
+      <input id="renamed-executor" type="text" maxlength="100" required>
+      <div class="dialog-actions">
+        <button data-management-cancel type="button">Назад</button>
+        <button class="primary" type="submit">Сохранить</button>
+      </div>
+    </form>
+    <form id="archive-executor-form" hidden>
+      <p class="archive-note" id="archive-executor-note"></p>
+      <div id="replacement-controls" hidden>
+        <label for="executor-replacement">Кому передать задания</label>
+        <select id="executor-replacement">
+          <option value="">Выберите исполнителя</option>
+        </select>
+      </div>
+      <div class="dialog-actions">
+        <button data-management-cancel type="button">Назад</button>
+        <button class="danger-button" id="archive-executor-button" type="submit">Закрыть доступ</button>
+      </div>
+    </form>
+    <p class="feedback" id="manage-executor-message" role="status"></p>
   </dialog>
 
   <dialog id="plan-dialog" aria-labelledby="plan-heading">
