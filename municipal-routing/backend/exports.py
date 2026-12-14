@@ -1,13 +1,11 @@
 """Export helpers for routes."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Dict, List
 
-import geojson
 import simplekml
-from shapely.geometry import shape
-
 from routes_api import TractorRoute
 from utils import EXPORTS_DIR, logger
 
@@ -25,19 +23,19 @@ def _hex_to_kml(color: str) -> str:
 def export_routes_to_geojson(routes: List[TractorRoute]) -> Dict:
     """Combine routes into a single GeoJSON FeatureCollection."""
 
-    features = []
-    for route in routes:
-        features.append(
-            {
-                "type": "Feature",
-                "properties": {
-                    "tractorId": route.tractor_id,
-                    "color": route.color,
-                    "distance_km": route.distance_km,
-                },
-                "geometry": route.route_geojson,
-            }
-        )
+    features = [
+        {
+            **feature,
+            "properties": {
+                **feature["properties"],
+                "tractorId": route.tractor_id,
+                "color": route.color,
+                "distance_km": route.distance_km,
+            },
+        }
+        for route in routes
+        for feature in route.route_geojson["features"]
+    ]
     return {"type": "FeatureCollection", "features": features}
 
 
@@ -47,7 +45,7 @@ def save_geojson(routes: List[TractorRoute], filename: str = "routes.geojson") -
     EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
     path = EXPORTS_DIR / filename
     with path.open("w", encoding="utf-8") as handle:
-        geojson.dump(export_routes_to_geojson(routes), handle, ensure_ascii=False)
+        json.dump(export_routes_to_geojson(routes), handle, ensure_ascii=False)
     logger.info("GeoJSON сохранён: %s", path)
     return path
 
@@ -60,13 +58,20 @@ def save_kml(routes: List[TractorRoute], filename: str = "routes.kml") -> Path:
     kml = simplekml.Kml()
     for route in routes:
         folder = kml.newfolder(name=f"Трактор {route.tractor_id}")
-        for segment in route.lines:
-            placemark = folder.newlinestring(
-                name=f"Трактор {route.tractor_id} — Сегмент {segment.line_id}"
-            )
-            placemark.coords = segment.geometry.coords
-            placemark.style.linestyle.color = _hex_to_kml(route.color)
-            placemark.style.linestyle.width = 4
+        for feature in route.route_geojson["features"]:
+            properties = feature["properties"]
+            kind = properties["type"]
+            label = {
+                "work": "Рабочий участок",
+                "transfer": "Переезд",
+                "return": "Возврат на базу",
+            }[kind]
+            if "lineId" in properties:
+                label = f"{label} {properties['lineId']}"
+            placemark = folder.newlinestring(name=label)
+            placemark.coords = feature["geometry"]["coordinates"]
+            placemark.style.linestyle.color = _hex_to_kml(route.color if kind == "work" else "#808080")
+            placemark.style.linestyle.width = 4 if kind == "work" else 2
     kml.save(path)
     logger.info("KML сохранён: %s", path)
     return path

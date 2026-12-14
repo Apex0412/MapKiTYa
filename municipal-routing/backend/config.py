@@ -31,7 +31,7 @@ class ServiceConfig:
     ors_api_key: Optional[str] = os.getenv("ORS_API_KEY")
     graphhopper_api_key: Optional[str] = os.getenv("GRAPHHOPPER_API_KEY")
 
-    flask_host: str = os.getenv("FLASK_HOST", "0.0.0.0")
+    flask_host: str = os.getenv("FLASK_HOST", "127.0.0.1")
     flask_port: int = int(os.getenv("FLASK_PORT", "5000"))
 
     grid_default_rows: int = int(os.getenv("GRID_DEFAULT_ROWS", "8"))

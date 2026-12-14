@@ -2,8 +2,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Dict, List, Optional
 
 from flask import Flask, jsonify, request
@@ -25,7 +24,6 @@ from routes_api import (
 )
 from utils import (
     DATA_DIR,
-    JSONEncoder,
     SESSIONS_DIR,
     ensure_directories,
     error_response,
@@ -35,7 +33,6 @@ from utils import (
 
 
 app = Flask(__name__)
-app.json_encoder = JSONEncoder  # type: ignore
 CORS(app)
 
 ensure_directories()
@@ -88,16 +85,11 @@ def load_lines() -> List[RoadSegment]:
 def health() -> object:
     """Return service status."""
 
-    osrm_status = "up"
-    try:
-        router_url, _ = select_router("osrm")
-    except Exception:
-        osrm_status = "down"
-    payload = {
-        "version": "1.0.0",
-        "services": {"osrm": osrm_status},
-    }
-    return jsonify({"ok": True, **payload})
+    return jsonify({
+        "ok": True,
+        "version": "0.1.0",
+        "services": {"osrm": "configured" if CONFIG.osrm_base_url else "unconfigured"},
+    })
 
 
 @app.route("/zones", methods=["GET"])
@@ -316,12 +308,39 @@ def export_static() -> object:
     return jsonify({"ok": True, "url": url})
 
 
+def session_path(name: object) -> Path:
+    """Resolve a session name or listed filename to a local JSON path."""
+
+    if not isinstance(name, str) or not name or name != name.strip():
+        raise ValueError("Укажите имя сессии.")
+    if not name.endswith(".json"):
+        name += ".json"
+    stem = name.removesuffix(".json")
+    if (
+        not stem
+        or stem.endswith((".", " "))
+        or any(char in '<>:"/\\|?*' or ord(char) < 32 for char in name)
+        or PureWindowsPath(name).is_reserved()
+    ):
+        raise ValueError("Недопустимое имя сессии.")
+    directory = SESSIONS_DIR.resolve()
+    path = directory / name
+    if path.is_symlink() or path.resolve().parent != directory:
+        raise ValueError("Недопустимое имя сессии.")
+    return path
+
+
 @app.route("/sessions/save", methods=["POST"])
 def sessions_save() -> object:
     """Persist current session to disk."""
 
-    payload = request.get_json(force=True)
-    name = payload.get("name", "session")
+    payload = request.get_json(force=True, silent=True)
+    if not isinstance(payload, dict):
+        return error_response("Ожидается объект JSON.")
+    try:
+        path = session_path(payload.get("name", "session"))
+    except ValueError as exc:
+        return error_response(str(exc))
     session_data = {
         "assignments": getattr(STATE.get("assignments"), "zones", []),
         "colors": getattr(STATE.get("assignments"), "colors", {}),
@@ -335,7 +354,6 @@ def sessions_save() -> object:
             for route in STATE.get("routes", [])
         ],
     }
-    path = SESSIONS_DIR / f"{name}.json"
     with path.open("w", encoding="utf-8") as handle:
         json.dump(session_data, handle, ensure_ascii=False, indent=2)
     logger.info("Сессия сохранена: %s", path)
@@ -346,7 +364,10 @@ def sessions_save() -> object:
 def sessions_list() -> object:
     """List available sessions."""
 
-    sessions = [file.name for file in SESSIONS_DIR.glob("*.json")]
+    sessions = sorted(
+        file.name for file in SESSIONS_DIR.glob("*.json")
+        if file.is_file() and not file.is_symlink()
+    )
     return jsonify({"ok": True, "sessions": sessions})
 
 
@@ -354,12 +375,14 @@ def sessions_list() -> object:
 def sessions_load() -> object:
     """Load a session from disk."""
 
-    payload = request.get_json(force=True)
-    name = payload.get("name")
-    if not name:
-        return error_response("Укажите имя сессии.")
-    path = SESSIONS_DIR / name
-    if not path.exists():
+    payload = request.get_json(force=True, silent=True)
+    if not isinstance(payload, dict):
+        return error_response("Ожидается объект JSON.")
+    try:
+        path = session_path(payload.get("name"))
+    except ValueError as exc:
+        return error_response(str(exc))
+    if not path.is_file():
         return error_response("Сессия не найдена.", 404)
     with path.open("r", encoding="utf-8") as handle:
         data = json.load(handle)
@@ -368,7 +391,7 @@ def sessions_load() -> object:
         colors=data.get("colors", {}),
     )
     STATE["routes"] = []
-    logger.info("Сессия %s загружена", name)
+    logger.info("Сессия %s загружена", path.name)
     return jsonify({"ok": True, "data": data})
 
 
