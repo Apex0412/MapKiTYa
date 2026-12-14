@@ -17,6 +17,7 @@ from routes_api import (
     AssignmentResult,
     RoadSegment,
     RouteSegment,
+    RoutingError,
     assign_cells,
     build_routes_for_assignments,
     build_preview_route,
@@ -137,9 +138,16 @@ def roads() -> object:
 def grid() -> object:
     """Generate a grid inside the polygon."""
 
-    payload = request.get_json(force=True)
-    rows = int(payload.get("rows", CONFIG.grid_default_rows))
-    cols = int(payload.get("cols", CONFIG.grid_default_cols))
+    payload = request.get_json(force=True, silent=True)
+    if not isinstance(payload, dict):
+        return error_response("Ожидается объект JSON.")
+    try:
+        rows = int(payload.get("rows", CONFIG.grid_default_rows))
+        cols = int(payload.get("cols", CONFIG.grid_default_cols))
+    except (TypeError, ValueError, OverflowError):
+        return error_response("Укажите положительное число строк и столбцов.")
+    if rows < 1 or cols < 1:
+        return error_response("Укажите положительное число строк и столбцов.")
     try:
         polygon = load_polygon()
     except ValueError as exc:
@@ -148,6 +156,8 @@ def grid() -> object:
         return error_response("Полигон не загружен. Добавьте GEO.kml и попробуйте снова.", 400)
     cells = build_grid(polygon, rows, cols)
     STATE["grid"] = cells
+    STATE["assignments"] = None
+    STATE["routes"] = []
     logger.info("Сформирована сетка %sx%s, активных клеток %s", rows, cols, len(cells))
     features = [cell.to_geojson() for cell in cells]
     return jsonify({"ok": True, "cells": features})
@@ -166,6 +176,7 @@ def assign() -> object:
     except ValueError as exc:
         return error_response(str(exc))
     STATE["assignments"] = result
+    STATE["routes"] = []
     logger.info("Назначено %s зон", len(result.zones))
     return jsonify({"ok": True, "zones": result.zones, "colors": result.colors})
 
@@ -183,7 +194,7 @@ def route_preview() -> object:
     if not base:
         return error_response("Укажите базовую точку вида [широта, долгота].")
     base_point = Point(base[1], base[0])
-    router_url, api_key = select_router(router_name)
+    router = select_router(router_name)
     try:
         segments = load_lines()
     except ValueError as exc:
@@ -195,13 +206,12 @@ def route_preview() -> object:
         RouteSegment(line_id=segment.id, geometry=segment.geometry, length_m=segment.length_m)
         for segment in filtered_segments
     ]
-    geojson_route, distance_km = build_preview_route(
-        route_segments,
-        base_point,
-        router_url,
-        api_key,
-        return_to_base,
-    )
+    try:
+        geojson_route, distance_km = build_preview_route(
+            route_segments, base_point, router, return_to_base
+        )
+    except RoutingError as exc:
+        return error_response(str(exc), 502)
     return jsonify(
         {
             "ok": True,
@@ -233,7 +243,7 @@ def routes_build_all() -> object:
     if not base:
         return error_response("Укажите координаты базы.")
     base_point = Point(base[1], base[0])
-    router_url, api_key = select_router(router_name)
+    router = select_router(router_name)
     try:
         segments = load_lines()
     except ValueError as exc:
@@ -241,16 +251,12 @@ def routes_build_all() -> object:
     grid_cells: List[GridCell] = STATE.get("grid", [])  # type: ignore
     if not grid_cells:
         return error_response("Сетка не построена. Выполните /grid перед маршрутизацией.")
-    routes = build_routes_for_assignments(
-        segments,
-        grid_cells,
-        assignments_data,
-        colors,
-        base_point,
-        router_url,
-        api_key,
-        return_to_base,
-    )
+    try:
+        routes = build_routes_for_assignments(
+            segments, grid_cells, assignments_data, colors, base_point, router, return_to_base
+        )
+    except RoutingError as exc:
+        return error_response(str(exc), 502)
     filtered_routes = [route for route in routes if route.distance_km <= limit_km]
     logger.info("Построено %s маршрутов", len(filtered_routes))
     STATE["routes"] = filtered_routes

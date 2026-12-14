@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, List
 
+from shapely import get_parts
 from shapely.geometry import Polygon, box
 
 
@@ -23,10 +24,7 @@ class GridCell:
             "type": "Feature",
             "id": self.id,
             "properties": {"row": self.row, "col": self.col},
-            "geometry": {
-                "type": "Polygon",
-                "coordinates": [list(map(list, self.polygon.exterior.coords))],
-            },
+            "geometry": self.polygon.__geo_interface__,
         }
 
 
@@ -47,9 +45,8 @@ def build_grid(polygon: Polygon, rows: int, cols: int) -> List[GridCell]:
                 miny + (row + 1) * cell_height,
             )
             intersection = cell_polygon.intersection(polygon)
-            if intersection.is_empty:
-                continue
-            cell = GridCell(id=cell_id, polygon=intersection, row=row, col=col)
-            cells.append(cell)
-            cell_id += 1
+            for part in get_parts(intersection):
+                if part.geom_type == "Polygon" and not part.is_empty:
+                    cells.append(GridCell(id=cell_id, polygon=part, row=row, col=col))
+                    cell_id += 1
     return cells

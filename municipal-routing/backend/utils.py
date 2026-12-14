@@ -77,7 +77,7 @@ def haversine_length(line: LineString) -> float:
     """Calculate geodesic length of a line string in meters."""
 
     length = 0.0
-    coords = list(line.coords)
+    coords = [coordinate[:2] for coordinate in line.coords]
     if len(coords) < 2:
         return 0.0
     for (lon1, lat1), (lon2, lat2) in zip(coords[:-1], coords[1:]):

@@ -86,5 +86,3 @@ def polygon_to_geojson(polygon: Polygon) -> Dict:
     """Convert a polygon to GeoJSON format."""
 
     return shape(polygon).__geo_interface__
-
-

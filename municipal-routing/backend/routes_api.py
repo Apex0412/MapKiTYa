@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 import requests
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, Point
 from shapely.ops import unary_union
 
 from config import CONFIG
@@ -112,67 +112,78 @@ class TractorRoute:
     route_geojson: Dict
 
 
-def select_router(router: Optional[str]) -> Tuple[str, Optional[str]]:
-    """Return base URL and API key name for the router."""
+@dataclass(frozen=True)
+class Router:
+    name: str
+    base_url: str
+    api_key: Optional[str] = None
+
+
+class RoutingError(ValueError):
+    """A required transfer could not be routed."""
+
+
+def select_router(router: Optional[str]) -> Router:
+    """Return the selected provider and its configured endpoint."""
 
     router = (router or CONFIG.default_router).lower()
     if router == "ors":
-        return CONFIG.ors_base_url, CONFIG.ors_api_key
+        return Router(router, CONFIG.ors_base_url, CONFIG.ors_api_key)
     if router == "graphhopper":
-        return CONFIG.graphhopper_base_url, CONFIG.graphhopper_api_key
-    return CONFIG.osrm_base_url, None
+        return Router(router, CONFIG.graphhopper_base_url, CONFIG.graphhopper_api_key)
+    return Router("osrm", CONFIG.osrm_base_url)
 
 
 def fetch_route_segment(
     start: Point,
     end: Point,
-    router: str,
-    api_key: Optional[str],
+    router: Router,
 ) -> Optional[Dict]:
     """Call an external routing service and return a GeoJSON line."""
 
-    if router.endswith("/v1"):
-        base_url = router
-    else:
-        base_url = router.rstrip("/")
-    request_url = f"{base_url}/route/v1/driving/{start.x},{start.y};{end.x},{end.y}"
-    params = {"overview": "full", "geometries": "geojson"}
+    base_url = router.base_url.rstrip("/")
     headers = {}
-    if "openrouteservice" in base_url and api_key:
+    if router.name == "ors":
         request_url = f"{base_url}/v2/directions/driving-car"
         params = {
             "start": f"{start.x},{start.y}",
             "end": f"{end.x},{end.y}",
         }
-        headers["Authorization"] = api_key
-    elif "graphhopper" in base_url:
+        if router.api_key:
+            headers["Authorization"] = router.api_key
+        routes_key, geometry_key = "features", "geometry"
+    elif router.name == "graphhopper":
+        request_url = f"{base_url}/route"
         params = {
             "point": [f"{start.y},{start.x}", f"{end.y},{end.x}"],
-            "vehicle": "car",
+            "profile": "car",
             "points_encoded": "false",
         }
-        if api_key:
-            params["key"] = api_key
+        if router.api_key:
+            params["key"] = router.api_key
+        routes_key, geometry_key = "paths", "points"
+    else:
+        request_url = f"{base_url}/route/v1/driving/{start.x},{start.y};{end.x},{end.y}"
+        params = {"overview": "full", "geometries": "geojson"}
+        routes_key, geometry_key = "routes", "geometry"
     try:
         response = requests.get(request_url, params=params, headers=headers, timeout=10)
         response.raise_for_status()
-        data = response.json()
-        if "routes" in data and data["routes"]:
-            return data["routes"][0]["geometry"]
-        if "paths" in data and data["paths"]:
-            return data["paths"][0]["points"]
-    except requests.RequestException as exc:
-        logger.warning("Не удалось получить маршрут из внешнего роутера: %s", exc)
+        routes = response.json().get(routes_key) or []
+        geometry = routes[0].get(geometry_key) if routes else None
+        if geometry and geometry.get("type") == "LineString" and len(geometry.get("coordinates", [])) >= 2:
+            return geometry
+    except (requests.RequestException, ValueError, AttributeError, TypeError) as exc:
+        logger.warning("Роутер %s не вернул маршрут: %s", router.name, type(exc).__name__)
     return None
 
 
 def build_preview_route(
     segments: List[RouteSegment],
     base_point: Point,
-    router_url: str,
-    api_key: Optional[str],
+    router: Router,
     return_to_base: bool,
-) -> Dict:
+) -> Tuple[Dict, float]:
     """Build a preview route as a GeoJSON FeatureCollection."""
 
     ordered_indices = nearest_neighbor_order([seg.geometry for seg in segments], base_point)
@@ -180,16 +191,25 @@ def build_preview_route(
     features = []
     current_point = base_point
     total_distance = 0.0
+
+    def append_movement(start: Point, end: Point, properties: Dict) -> float:
+        if start.equals(end):
+            return 0.0
+        geometry = fetch_route_segment(start, end, router)
+        if geometry is None:
+            raise RoutingError(f"Роутер {router.name} не построил переезд между участками.")
+        features.append({"type": "Feature", "properties": properties, "geometry": geometry})
+        return haversine_length(LineString(geometry["coordinates"]))
+
     for segment in ordered_lines:
-        move_geometry = fetch_route_segment(current_point, segment.geometry.centroid, router_url, api_key)
-        if move_geometry:
-            features.append(
-                {
-                    "type": "Feature",
-                    "properties": {"type": "transfer", "lineId": segment.line_id},
-                    "geometry": move_geometry,
-                }
-            )
+        coordinates = list(segment.geometry.coords)
+        start, end = Point(coordinates[0]), Point(coordinates[-1])
+        if centroid_distance(current_point, end) < centroid_distance(current_point, start):
+            coordinates.reverse()
+            start, end = end, start
+        total_distance += append_movement(
+            current_point, start, {"type": "transfer", "lineId": segment.line_id}
+        )
         features.append(
             {
                 "type": "Feature",
@@ -200,22 +220,14 @@ def build_preview_route(
                 },
                 "geometry": {
                     "type": "LineString",
-                    "coordinates": list(map(list, segment.geometry.coords)),
+                    "coordinates": coordinates,
                 },
             }
         )
-        current_point = segment.geometry.centroid
+        current_point = end
         total_distance += segment.length_m
     if return_to_base:
-        move_geometry = fetch_route_segment(current_point, base_point, router_url, api_key)
-        if move_geometry:
-            features.append(
-                {
-                    "type": "Feature",
-                    "properties": {"type": "return"},
-                    "geometry": move_geometry,
-                }
-            )
+        total_distance += append_movement(current_point, base_point, {"type": "return"})
     return build_feature_collection(features), format_distance_km(total_distance)
 
 
@@ -246,8 +258,7 @@ def build_routes_for_assignments(
     assignments: List[Dict[str, int]],
     colors: Dict[int, str],
     base_point: Point,
-    router_url: str,
-    api_key: Optional[str],
+    router: Router,
     return_to_base: bool,
 ) -> List[TractorRoute]:
     """Construct routes for all tractors based on assignments."""
@@ -268,8 +279,7 @@ def build_routes_for_assignments(
         geojson, distance_km = build_preview_route(
             segments_subset,
             base_point,
-            router_url,
-            api_key,
+            router,
             return_to_base,
         )
         route = TractorRoute(
@@ -281,5 +291,3 @@ def build_routes_for_assignments(
         )
         routes.append(route)
     return routes
-
-
