@@ -7,6 +7,8 @@
     <application
         android:name=".MunicipalRoutingApplication"
         android:allowBackup="true"
+        android:dataExtractionRules="@xml/worker_data_extraction_rules"
+        android:fullBackupContent="@xml/worker_backup_rules"
         android:icon="@mipmap/worker_launcher"
         android:label="@string/worker_brand"
         android:roundIcon="@mipmap/worker_launcher"
