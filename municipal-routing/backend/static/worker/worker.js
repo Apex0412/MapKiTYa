@@ -6,7 +6,6 @@ const statusLabels = {
   in_progress: "В работе",
   completed: "Завершено",
 };
-const routeEntries = new Map();
 const dateFormat = new Intl.DateTimeFormat("ru-RU", {
   day: "numeric", month: "long", hour: "2-digit", minute: "2-digit",
 });
@@ -33,9 +32,9 @@ class RequestError extends Error {
   }
 }
 
-async function request(path, method = "GET", body, timeoutMs = 10000) {
+async function request(path, method = "GET", body) {
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+  const timeout = window.setTimeout(() => controller.abort(), 10000);
   try {
     const response = await fetch("/api/worker" + path, {
       method,
@@ -75,7 +74,6 @@ function resetWorker() {
   state.filter = "active";
   state.listPhase = "loading";
   state.updating = false;
-  routeEntries.clear();
   pendingRefresh = null;
   closeMap();
   clearList();
@@ -196,10 +194,6 @@ function refreshTasks() {
       const tasks = Array.isArray(data.tasks) ? data.tasks.filter((task) => task?.id != null) : [];
       if (JSON.stringify(state.tasks) !== JSON.stringify(tasks)) {
         state.tasks = tasks;
-        const taskIds = new Set(tasks.map((task) => String(task.id)));
-        for (const id of routeEntries.keys()) {
-          if (!taskIds.has(id)) routeEntries.delete(id);
-        }
         clearList();
       }
       state.listPhase = "ready";
@@ -341,10 +335,12 @@ function renderDetail(task) {
   byId("action-button").hidden = !action;
   byId("action-button").disabled = state.updating;
   if (action) byId("action-button").textContent = state.updating ? "Сохраняем…" : action.label;
-  const workFeatures = geoFeatures(task.features);
-  const routeFeatures = renderRoutePanel(task, workFeatures.length > 0);
-  drawMap(task, workFeatures, routeFeatures);
-  if (isAccepted(task)) loadTaskRoute(task);
+  byId("work-stage").hidden = task.status !== "in_progress";
+  const phase = byId("work-phase");
+  const returning = task.route_leg === "return";
+  phase.dataset.leg = returning ? "return" : "outbound";
+  setText("work-phase", task.round_trip ? (returning ? "Обратный путь" : "Путь туда") : "");
+  drawMap(task);
 }
 
 function nextTaskAction(task) {
@@ -392,96 +388,17 @@ function closeMap() {
   mapKey = null;
 }
 
-function isAccepted(task) {
-  return task.status === "in_progress" || task.status === "completed";
-}
-
-function geoFeatures(features) {
-  return (Array.isArray(features) ? features : [])
+function drawMap(task) {
+  const features = (Array.isArray(task.features) ? task.features : [])
     .filter((feature) => feature?.type === "Feature" && typeof feature.geometry?.type === "string");
-}
-
-function routeDirection(task) {
-  return task.round_trip && task.route_leg === "return" ? "return" : "outbound";
-}
-
-function renderRoutePanel(task, hasWorkFeatures) {
-  const accepted = isAccepted(task);
-  byId("route-panel").hidden = !accepted;
-  if (!accepted) return [];
-
-  const direction = routeDirection(task);
-  const entry = routeEntries.get(String(task.id));
-  const active = entry?.features?.filter((feature) => feature.properties.direction === direction) || [];
-  const loading = !entry || entry.state === "loading";
-  const phase = byId("route-phase");
-  phase.dataset.leg = direction;
-  phase.dataset.ready = String(active.length > 0);
-  phase.textContent = direction === "return" ? "Обратный путь" : task.round_trip ? "Путь туда" : "Рабочий маршрут";
-  byId("route-retry").hidden = loading || active.length > 0;
-
-  const fallback = hasWorkFeatures ? " На карте показаны участки задания." : "";
-  setText("route-note", loading ? "Рассчитываем маршрут…" :
-    active.length ? "" : "Маршрут недоступен." + fallback);
-  return active;
-}
-
-async function loadTaskRoute(task, retry = false) {
-  if (!state.authenticated || pendingLogout || !isAccepted(task)) return;
-  const id = String(task.id);
-  const existing = routeEntries.get(id);
-  if (existing && (!retry || existing.state === "loading")) return;
-
-  const session = state.session;
-  const entry = { state: "loading", features: [] };
-  routeEntries.set(id, entry);
-  if (retry) renderViews();
-  const isCurrent = () => state.session === session && routeEntries.get(id) === entry;
-  try {
-    const data = await request("/tasks/" + encodeURIComponent(id) + "/route", "POST", {}, 30000);
-    if (!isCurrent()) return;
-    const features = data.route?.type === "FeatureCollection" ? geoFeatures(data.route.features) : [];
-    entry.features = features.filter((feature) =>
-      (feature.geometry.type === "LineString" || feature.geometry.type === "MultiLineString") &&
-      (feature.properties?.direction === "outbound" || feature.properties?.direction === "return"));
-    entry.state = entry.features.length ? "ready" : "error";
-  } catch (error) {
-    if (!isCurrent()) return;
-    if (error.status === 401) {
-      showLogin("Сеанс завершился. Войдите снова.");
-      return;
-    }
-    entry.state = "error";
-  }
-  if (state.selectedId === id) renderViews();
-}
-
-function coordinatesForDirections(geometry) {
-  if (!geometry) return null;
-  return {
-    Point: () => geometry.coordinates,
-    MultiPoint: () => geometry.coordinates?.[0],
-    LineString: () => geometry.coordinates?.[0],
-    MultiLineString: () => geometry.coordinates?.[0]?.[0],
-    GeometryCollection: () => geometry.geometries.map(coordinatesForDirections).find(Boolean),
-  }[geometry.type]?.() || null;
-}
-
-function drawMap(task, workFeatures, routeFeatures) {
-  const accepted = isAccepted(task);
-  const direction = routeDirection(task);
-  const activeRoute = routeFeatures.length > 0;
-  const featuresPresent = workFeatures.length > 0 || activeRoute;
-  const nextKey = JSON.stringify([task.id, accepted, direction, workFeatures, routeFeatures]);
+  const nextKey = JSON.stringify([task.id, features]);
   if (mapKey === nextKey) return;
   closeMap();
   mapKey = nextKey;
   const container = byId("task-map");
-  const directions = byId("directions");
-  directions.hidden = true;
-  container.hidden = !featuresPresent || !window.L;
-  if (!featuresPresent || !window.L) {
-    setText("map-note", featuresPresent ? "Карта сейчас недоступна." : "К заданию не приложены координаты.");
+  container.hidden = !features.length || !window.L;
+  if (!features.length || !window.L) {
+    setText("map-note", features.length ? "Карта сейчас недоступна." : "К заданию не приложены координаты.");
     return;
   }
 
@@ -504,43 +421,17 @@ function drawMap(task, workFeatures, routeFeatures) {
       if (map === localMap) setText("map-note", "");
     });
     tiles.addTo(localMap);
-    const workGeometry = window.L.geoJSON(workFeatures, {
+    const workGeometry = window.L.geoJSON(features, {
       style: (feature) => feature.geometry.type.includes("Polygon")
         ? { color: "#1c6649", weight: 3, fillColor: "#65a857", fillOpacity: .2 }
-        : { color: activeRoute ? "#7a8981" : "#075b47", weight: activeRoute ? 3 : 5, opacity: .86 },
+        : { color: "#075b47", weight: 5, opacity: .86 },
       pointToLayer: (_, latLng) => window.L.circleMarker(latLng, {
         radius: 7, color: "#fff", weight: 2, fillColor: "#17664f", fillOpacity: 1,
       }),
     }).addTo(localMap);
-    const routeColor = direction === "return" ? "#604189" : "#17664f";
-    const routeGeometry = window.L.geoJSON(routeFeatures, {
-      style: (feature) => ({
-        color: routeColor, weight: 6, opacity: .95,
-        dashArray: feature.properties.kind === "transfer" ? "9 8" : null,
-      }),
-    }).addTo(localMap);
-    const bounds = window.L.latLngBounds([]);
-    for (const layer of [workGeometry, routeGeometry]) {
-      const layerBounds = layer.getBounds();
-      if (layerBounds.isValid()) bounds.extend(layerBounds);
-    }
+    const bounds = workGeometry.getBounds();
     if (!bounds.isValid()) throw new Error("Empty map geometry");
     localMap.fitBounds(bounds, { padding: [26, 26], maxZoom: 17, animate: false });
-    const navigationFeatures = activeRoute ? routeFeatures : direction === "outbound" ? workFeatures : [];
-    const start = accepted && navigationFeatures.map((feature) => coordinatesForDirections(feature.geometry))
-      .find((position) => Array.isArray(position) && Number.isFinite(position[0]) && Number.isFinite(position[1]) &&
-        Math.abs(position[0]) <= 180 && Math.abs(position[1]) <= 90);
-    if (start) {
-      const [longitude, latitude] = start;
-      window.L.circleMarker([latitude, longitude], {
-        radius: 6, color: "#fff", weight: 2, fillColor: routeColor, fillOpacity: 1, interactive: false,
-      }).addTo(localMap);
-      const link = new URL("https://www.google.com/maps/dir/");
-      link.searchParams.set("api", "1");
-      link.searchParams.set("destination", latitude + "," + longitude);
-      directions.href = link.href;
-      directions.hidden = false;
-    }
     window.requestAnimationFrame(() => {
       if (map === localMap) localMap.invalidateSize({ pan: false });
     });
@@ -559,10 +450,6 @@ byId("list-retry").addEventListener("click", refreshTasks);
 byId("list-refresh").addEventListener("click", refreshTasks);
 byId("task-back").addEventListener("click", () => history.back());
 byId("action-button").addEventListener("click", updateTask);
-byId("route-retry").addEventListener("click", () => {
-  const task = selectedTask();
-  if (task) loadTaskRoute(task, true);
-});
 for (const button of document.querySelectorAll("[data-filter]")) {
   button.addEventListener("click", () => {
     state.filter = button.dataset.filter;

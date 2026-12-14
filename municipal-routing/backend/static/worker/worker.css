@@ -154,14 +154,11 @@ p { line-height: 1.5; }
 .instructions { margin-bottom: 15px; padding: 14px 15px; }
 .instructions p { margin-top: 5px; color: #344f55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .map-card { position: relative; z-index: 0; overflow: hidden; margin-inline: calc(-1 * var(--gutter)); border-inline: 0; border-radius: 0; }
-.section-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 10px; min-height: 54px; padding: 5px var(--gutter); }
-.directions { display: inline-flex; align-items: center; gap: 5px; min-height: 44px; padding-inline: 4px; color: #145b49; font-size: .88rem; font-weight: 800; text-underline-offset: 3px; }
-.route-panel { display: grid; justify-items: start; gap: 5px; padding: 0 var(--gutter) 11px; }
-.route-phase { display: inline-flex; align-items: center; gap: 7px; padding: 4px 9px; border-radius: 999px; background: #def0e6; color: #165b45; font-size: .82rem; font-weight: 800; }
-.route-phase[data-ready="true"]::before { content: ""; width: 15px; border-top: 3px solid currentColor; border-radius: 2px; }
-.route-phase[data-leg="return"] { background: #eee7f7; color: #604189; }
-.route-note { color: var(--muted); font-size: .875rem; }
-.route-panel .button { min-height: 44px; margin-top: 2px; }
+.section-heading { display: flex; align-items: center; min-height: 54px; padding: 5px var(--gutter); }
+.work-stage { display: grid; justify-items: start; gap: 5px; padding: 0 var(--gutter) 11px; }
+.work-phase { padding: 4px 9px; border-radius: 999px; background: #def0e6; color: #165b45; font-size: .82rem; font-weight: 800; }
+.work-phase[data-leg="return"] { background: #eee7f7; color: #604189; }
+.work-note { color: var(--muted); font-size: .875rem; }
 .map { height: clamp(275px, 44vh, 440px); background: #e1eae5; }
 .map-note { padding: 10px var(--gutter); color: var(--muted); font-size: .875rem; }
 .leaflet-container .leaflet-control-attribution { padding: 3px 6px; color: #23362e; background: #fffffff2; }
@@ -174,7 +171,7 @@ p { line-height: 1.5; }
   .task-card { padding: 20px; }
   .filters button { padding-inline: 14px; }
   .map-card { margin-inline: 0; border-inline: 1px solid var(--border); border-radius: 23px; }
-  .section-heading, .instructions, .route-panel, .map-note { padding-inline: 19px; }
+  .section-heading, .instructions, .work-stage, .map-note { padding-inline: 19px; }
   .task-action { margin-inline: 0; padding-inline: 0; }
 }
 
