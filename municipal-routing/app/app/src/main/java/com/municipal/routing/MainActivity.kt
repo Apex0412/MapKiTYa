@@ -1,5 +1,6 @@
 package com.municipal.routing
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -11,6 +12,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -32,6 +34,8 @@ import com.municipal.routing.worker.WorkerDrivingRouter
 import com.municipal.routing.worker.WorkerLocationControls
 import com.municipal.routing.worker.WorkerMap
 import com.municipal.routing.worker.WorkerProgressControls
+import com.municipal.routing.worker.WorkerProfileEditor
+import com.municipal.routing.worker.WorkerRole
 import com.municipal.routing.worker.WorkerRouteCache
 import com.municipal.routing.worker.WorkerRoutePoint
 import com.municipal.routing.worker.WorkerSession
@@ -56,6 +60,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityWorkerBinding
     private lateinit var locationControls: WorkerLocationControls
     private lateinit var progressControls: WorkerProgressControls
+    private lateinit var profileEditor: WorkerProfileEditor
     private val api by lazy { WorkerApi(this) }
     private var workMap: WorkerMap? = null
     private var initializedMap = false
@@ -80,6 +85,23 @@ class MainActivity : AppCompatActivity() {
     private var approachRequest: Job? = null
     private var taskPanelCollapsed = false
     private var renderedTaskPanel: Pair<Boolean, Boolean>? = null
+    private var loginRole = WorkerRole.WORKER
+    private var legacySignIn = false
+    private var checkedInitialRole = false
+    private var dispatcherOpen = false
+
+    private val dispatcherLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        dispatcherOpen = false
+        if (result.resultCode == Activity.RESULT_OK) {
+            loginRole = WorkerRole.DISPATCHER
+            legacySignIn = false
+            binding.workerSignInRole.check(R.id.workerLoginRoleDispatcher)
+            applySession(WorkerSession(authenticated = false, name = null))
+            render()
+        } else {
+            finish()
+        }
+    }
 
     private val task: WorkerTask?
         get() = tasks.firstOrNull { it.id == selectedTaskId }
@@ -88,6 +110,11 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityWorkerBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        profileEditor = WorkerProfileEditor(this, api, onSaved = { profile ->
+            executorName = profile.name
+            render()
+            Toast.makeText(this, R.string.worker_profile_saved, Toast.LENGTH_SHORT).show()
+        }, onSessionExpired = ::expireWorkerSession)
         locationControls = WorkerLocationControls(
             this, binding.workerLocation, binding.workerLocationNotice,
             onPermissionChanged = ::onApproachPermissionChanged,
@@ -100,10 +127,16 @@ class MainActivity : AppCompatActivity() {
         selectedTaskId = savedInstanceState?.getInt(SELECTED_TASK, -1)?.takeIf { it >= 0 }
         taskPanelCollapsed = savedInstanceState?.getBoolean(TASK_PANEL_COLLAPSED)
             ?: getPreferences(MODE_PRIVATE).getBoolean(TASK_PANEL_COLLAPSED, false)
+        loginRole = if (savedInstanceState?.getString(LOGIN_ROLE) == WorkerRole.DISPATCHER.name) WorkerRole.DISPATCHER else WorkerRole.WORKER
+        legacySignIn = savedInstanceState?.getBoolean(LEGACY_SIGN_IN) == true && loginRole == WorkerRole.WORKER
+        dispatcherOpen = savedInstanceState?.getBoolean(DISPATCHER_OPEN) == true
+        checkedInitialRole = dispatcherOpen
         bindTaskPanelGesture()
+        bindSignIn()
 
         binding.workerAction.setOnClickListener { handlePrimaryAction() }
         binding.workerQueue.setOnClickListener { showTaskList() }
+        binding.workerProfileButton.setOnClickListener { if (signedIn == true) profileEditor.show() }
         binding.workerFitMap.setOnClickListener {
             locationControls.cancelCentering()
             workMap?.fit()
@@ -117,14 +150,6 @@ class MainActivity : AppCompatActivity() {
                     clearApproach()
                     render()
                 }
-            }
-        }
-        binding.workerCode.setOnEditorActionListener { _, action, _ ->
-            if (action == EditorInfo.IME_ACTION_GO) {
-                handlePrimaryAction()
-                true
-            } else {
-                false
             }
         }
 
@@ -174,6 +199,9 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         selectedTaskId?.let { outState.putInt(SELECTED_TASK, it) }
         outState.putBoolean(TASK_PANEL_COLLAPSED, taskPanelCollapsed)
+        outState.putString(LOGIN_ROLE, loginRole.name)
+        outState.putBoolean(LEGACY_SIGN_IN, legacySignIn)
+        outState.putBoolean(DISPATCHER_OPEN, dispatcherOpen)
         super.onSaveInstanceState(outState)
     }
 
@@ -207,10 +235,10 @@ class MainActivity : AppCompatActivity() {
         renderedTaskPanel = state
         binding.workerTaskPanelContent.isVisible = !collapsed
         val panel = binding.workerTaskPanel
-        panel.setPaddingRelative(panel.paddingStart, panelDp(if (hasTask) 3 else 10), panel.paddingEnd, panelDp(if (collapsed) 6 else 14))
+        panel.setPaddingRelative(panel.paddingStart, panelDp(if (hasTask) 0 else 10), panel.paddingEnd, panelDp(if (hasTask) 8 else 14))
 
         val handle = binding.workerTaskHandle
-        handle.layoutParams = handle.layoutParams.apply { height = panelDp(if (hasTask) 48 else 15) }
+        handle.layoutParams = handle.layoutParams.apply { height = panelDp(if (collapsed) 44 else if (hasTask) 32 else 15) }
         handle.isFocusable = hasTask
         handle.importantForAccessibility = if (hasTask) View.IMPORTANT_FOR_ACCESSIBILITY_YES else View.IMPORTANT_FOR_ACCESSIBILITY_NO
         handle.contentDescription = if (hasTask) getString(if (collapsed) R.string.worker_expand_task else R.string.worker_collapse_task) else null
@@ -226,6 +254,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun panelDp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
+
+    private fun bindSignIn() {
+        binding.workerSignInRole.check(if (loginRole == WorkerRole.DISPATCHER) R.id.workerLoginRoleDispatcher else R.id.workerLoginRoleWorker)
+        binding.workerSignInRole.addOnButtonCheckedListener { _, checked, enabled ->
+            if (!enabled || signedIn == true) return@addOnButtonCheckedListener
+            loginRole = if (checked == R.id.workerLoginRoleDispatcher) WorkerRole.DISPATCHER else WorkerRole.WORKER
+            legacySignIn = false
+            binding.workerPassword.text.clear()
+            binding.workerCode.text.clear()
+            error = null
+            render()
+        }
+        binding.workerLegacySignIn.setOnClickListener {
+            legacySignIn = !legacySignIn
+            binding.workerPassword.text.clear()
+            binding.workerCode.text.clear()
+            error = null
+            render()
+        }
+        listOf(binding.workerCode, binding.workerPassword).forEach { field ->
+            field.setOnEditorActionListener { _, action, _ ->
+                if (action != EditorInfo.IME_ACTION_GO) return@setOnEditorActionListener false
+                handlePrimaryAction()
+                true
+            }
+        }
+    }
 
     private fun createMap() {
         initializedMap = true
@@ -267,21 +322,7 @@ class MainActivity : AppCompatActivity() {
     private fun handlePrimaryAction() {
         if (busy) return
         if (signedIn != true) {
-            val code = binding.workerCode.text.toString().trim()
-            if (code.isEmpty()) {
-                error = getString(R.string.worker_enter_code)
-                render()
-                binding.workerCode.requestFocus()
-                return
-            }
-            runAction {
-                applySession(api.login(code))
-                if (signedIn == true) {
-                    hideKeyboard()
-                    binding.workerCode.text.clear()
-                    readTasks()
-                }
-            }
+            submitSignIn()
             return
         }
 
@@ -307,10 +348,59 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun submitSignIn() {
+        val role = loginRole
+        val useCode = legacySignIn && role == WorkerRole.WORKER
+        val code = binding.workerCode.text.toString().trim()
+        val username = binding.workerUsername.text.toString().trim()
+        val password = binding.workerPassword.text.toString()
+        val missing = when {
+            useCode && code.isEmpty() -> R.string.worker_enter_code to binding.workerCode
+            !useCode && username.isEmpty() -> R.string.worker_enter_username to binding.workerUsername
+            !useCode && password.isBlank() -> R.string.worker_enter_password to binding.workerPassword
+            else -> null
+        }
+        if (missing != null) {
+            error = getString(missing.first)
+            render()
+            missing.second.requestFocus()
+            return
+        }
+        runAction {
+            val session = try {
+                if (useCode) api.login(code) else api.login(username, password, role)
+            } catch (failure: IOException) {
+                error = getString(when ((failure as? WorkerApiException)?.statusCode) {
+                    0 -> R.string.worker_unreachable
+                    401, 403 -> if (useCode) R.string.worker_code_invalid else R.string.worker_login_invalid
+                    429 -> R.string.worker_login_limited
+                    else -> R.string.worker_login_error
+                })
+                return@runAction
+            }
+            if (!session.authenticated || (role == WorkerRole.DISPATCHER && session.role != WorkerRole.DISPATCHER) ||
+                (role == WorkerRole.WORKER && session.role == WorkerRole.DISPATCHER)
+            ) {
+                error = getString(R.string.worker_login_error)
+                return@runAction
+            }
+            hideKeyboard()
+            binding.workerCode.text.clear()
+            binding.workerPassword.text.clear()
+            checkedInitialRole = true
+            applySession(session)
+            if (signedIn == true) readTasks()
+        }
+    }
+
     private suspend fun refresh(checkSession: Boolean) {
         try {
             requests.withLock {
-                if (checkSession) applySession(api.session())
+                if (checkSession && !dispatcherOpen) {
+                    val session = if (checkedInitialRole) api.session() else api.currentSession()
+                    checkedInitialRole = true
+                    applySession(session)
+                }
                 if (signedIn == true) readTasks()
                 error = null
             }
@@ -339,17 +429,31 @@ class MainActivity : AppCompatActivity() {
 
     private fun showFailure(failure: IOException) {
         if (failure is WorkerApiException && failure.statusCode == 401 && signedIn == true) {
-            applySession(WorkerSession(authenticated = false, name = null))
-            error = getString(R.string.worker_session_expired)
+            expireWorkerSession()
         } else {
             error = failure.message ?: getString(R.string.worker_unreachable)
         }
     }
 
+    private fun expireWorkerSession() {
+        applySession(WorkerSession(authenticated = false, name = null))
+        error = getString(R.string.worker_session_expired)
+        render()
+    }
+
     private fun applySession(session: WorkerSession) {
+        if (session.authenticated && session.role == WorkerRole.DISPATCHER) {
+            if (dispatcherOpen) return
+            applySession(WorkerSession(authenticated = false, name = null))
+            dispatcherOpen = true
+            render()
+            dispatcherLauncher.launch(Intent(this, DispatcherUsersActivity::class.java))
+            return
+        }
         signedIn = session.authenticated
         executorName = session.name
         if (!session.authenticated) {
+            profileEditor.dismiss()
             tasks = emptyList()
             selectedTaskId = null
             receivedTaskList = false
@@ -565,8 +669,9 @@ class MainActivity : AppCompatActivity() {
         binding.workerQueue.isVisible = authenticated
         binding.workerQueue.isEnabled = !busy
         binding.workerQueue.text = if (activeCount > 0) getString(R.string.worker_jobs_count, activeCount) else getString(R.string.worker_jobs)
-        binding.workerCode.isVisible = !authenticated
-        binding.workerCode.isEnabled = !busy
+        binding.workerProfileButton.isVisible = authenticated
+        binding.workerProfileButton.isEnabled = !busy
+        renderSignIn(authenticated)
         binding.workerState.isVisible = selected != null
         binding.workerState.text = selected?.let {
             getString(when {
@@ -583,22 +688,30 @@ class MainActivity : AppCompatActivity() {
         binding.workerState.backgroundTintList = ColorStateList.valueOf(
             ContextCompat.getColor(this, if (amberBadge) R.color.worker_phase_amber else R.color.worker_phase_mint),
         )
-        binding.workerTitle.text = selected?.title ?: getString(if (authenticated) R.string.worker_no_jobs else R.string.worker_sign_in_title)
+        binding.workerTitle.text = selected?.title ?: getString(when {
+            authenticated -> R.string.worker_no_jobs
+            loginRole == WorkerRole.DISPATCHER -> R.string.worker_sign_in_dispatcher_title
+            else -> R.string.worker_sign_in_title
+        })
+        binding.workerTitle.textSize = if (selected != null) 20f else 27f
+        binding.workerTitle.maxLines = if (selected != null) 1 else 2
 
         val instructions = when {
             selected != null -> selected.instructions
             authenticated -> getString(R.string.worker_wait_dispatcher)
+            loginRole == WorkerRole.DISPATCHER -> ""
+            !legacySignIn -> getString(R.string.worker_sign_in_worker_help)
             else -> getString(R.string.worker_sign_in_help)
         }
         binding.workerInstructions.text = instructions
+        binding.workerInstructions.textSize = if (selected != null) 13f else 15f
+        binding.workerInstructions.maxLines = if (selected != null) 2 else 3
         binding.workerInstructions.isVisible = instructions.isNotBlank()
         binding.workerReadMore.isVisible = false
         if (selected != null) {
             binding.workerInstructions.post {
-                val view = binding.workerInstructions
-                val lastLine = view.lineCount - 1
-                binding.workerReadMore.isVisible = task == selected && lastLine >= 0 &&
-                    (view.layout?.getEllipsisCount(lastLine) ?: 0) > 0
+                binding.workerReadMore.isVisible = task == selected &&
+                    (isEllipsized(binding.workerInstructions) || isEllipsized(binding.workerTitle))
             }
         }
 
@@ -612,7 +725,11 @@ class MainActivity : AppCompatActivity() {
         binding.workerRouteRetry.isVisible = routeFailed || (partialRoute && !loading)
         binding.workerRouteRetry.isEnabled = !busy
         binding.workerAction.isEnabled = !busy
-        binding.workerAction.isVisible = selected?.status != "completed" || busy
+        binding.workerAction.isVisible = !dispatcherOpen && (selected?.status != "completed" || busy)
+        val actionHeight = panelDp(if (selected != null) 48 else 58)
+        if (binding.workerAction.layoutParams.height != actionHeight) {
+            binding.workerAction.layoutParams = binding.workerAction.layoutParams.apply { height = actionHeight }
+        }
         binding.workerAction.setText(
             when {
                 busy -> R.string.worker_processing
@@ -631,6 +748,32 @@ class MainActivity : AppCompatActivity() {
         binding.workerFitMap.isVisible = workMap?.render(visibleFeatures, visibleLeg) == true
         binding.workerFitMap.setText(if (source != null) R.string.worker_fit_route else R.string.worker_fit_map)
         progressControls.setTask(selected.takeIf { authenticated })
+    }
+
+    private fun renderSignIn(authenticated: Boolean) {
+        val show = !authenticated && !dispatcherOpen
+        val codeMode = loginRole == WorkerRole.WORKER && legacySignIn
+        binding.workerSignInRole.isVisible = show
+        binding.workerLoginRoleWorker.isEnabled = !busy
+        binding.workerLoginRoleDispatcher.isEnabled = !busy
+        val selected = ContextCompat.getColor(this, R.color.worker_phase_mint)
+        val plain = ContextCompat.getColor(this, R.color.worker_sheet_surface)
+        binding.workerLoginRoleWorker.backgroundTintList = ColorStateList.valueOf(if (loginRole == WorkerRole.WORKER) selected else plain)
+        binding.workerLoginRoleDispatcher.backgroundTintList = ColorStateList.valueOf(if (loginRole == WorkerRole.DISPATCHER) selected else plain)
+        binding.workerUsername.isVisible = show && !codeMode
+        binding.workerPassword.isVisible = show && !codeMode
+        binding.workerCode.isVisible = show && codeMode
+        binding.workerUsername.isEnabled = !busy
+        binding.workerPassword.isEnabled = !busy
+        binding.workerCode.isEnabled = !busy
+        binding.workerLegacySignIn.isVisible = show && loginRole == WorkerRole.WORKER
+        binding.workerLegacySignIn.isEnabled = !busy
+        binding.workerLegacySignIn.setText(if (codeMode) R.string.worker_login_with_password else R.string.worker_login_with_code)
+    }
+
+    private fun isEllipsized(text: android.widget.TextView): Boolean {
+        val line = text.lineCount - 1
+        return line >= 0 && (text.layout?.getEllipsisCount(line) ?: 0) > 0
     }
 
     private fun showTaskList() {
@@ -686,8 +829,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun hideKeyboard() {
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
-            .hideSoftInputFromWindow(binding.workerCode.windowToken, 0)
-        binding.workerCode.clearFocus()
+            .hideSoftInputFromWindow(binding.root.windowToken, 0)
+        currentFocus?.clearFocus()
     }
 
     @StringRes
@@ -700,6 +843,9 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         const val SELECTED_TASK = "selected_worker_task"
         const val TASK_PANEL_COLLAPSED = "worker_task_panel_collapsed"
+        const val LOGIN_ROLE = "worker_login_role"
+        const val LEGACY_SIGN_IN = "worker_legacy_sign_in"
+        const val DISPATCHER_OPEN = "worker_dispatcher_open"
         const val POLL_DELAY_MS = 8_000L
         const val YANDEX_MAPS_TERMS = "https://yandex.ru/legal/maps_termsofuse"
         const val YANDEX_MAPKIT_TERMS = "https://yandex.ru/legal/maps_api/ru/"
