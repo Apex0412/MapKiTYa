@@ -1,6 +1,6 @@
 # MapKiTYa
 
-MapKiTYa is a local dispatch system for municipal field work. It includes a dispatcher website, a mobile worker portal, a native Android worker app, and a Flask API with sample KML files.
+MapKiTYa is a local dispatch system for municipal field work. It includes the MapKiTYa dispatcher website, a mobile worker portal, the RoadMap Android worker app, and a Flask API with sample KML files.
 
 ## Server
 
@@ -21,12 +21,12 @@ The server listens on `127.0.0.1:5000` by default. Open the [API health check](h
 
 Set `MAPKITYA_DISPATCH_PASSWORD` in `.env` or in the server environment. When no password is configured, the first startup generates one in `backend/data/dispatch/dispatcher-password.txt`. Read the file on the server computer. The same directory holds `dispatch.sqlite3` and the session secret. Keep the directory private and include it in backups. Use `MAPKITYA_DISPATCH_STATE_DIR` to move the state directory or `MAPKITYA_DISPATCH_DB` to set a custom database path.
 
-To test from another device on a trusted local network, bind `FLASK_HOST` to the computer's LAN address and use that address in the phone's browser or Android client. The route-planning API uses shared process memory and is intended for a trusted local environment.
+To test from another device on a trusted local network, bind `FLASK_HOST` to the computer's LAN address and use that address in the phone's browser or in RoadMap. The route-planning API uses shared process memory and is intended for a trusted local environment.
 
 ## Dispatcher website
 
 1. Open the [dispatcher workspace](http://127.0.0.1:5000/dispatch/) and sign in with the dispatcher password. The map fills the workspace, with task controls in the side panel. On a narrow screen, open the assignment panel using the button at the bottom of the map.
-2. Add a worker and copy the access code shown at creation. Share it privately. The worker can reuse this code to sign in from the mobile browser or Android app.
+2. Add a worker and copy the access code shown at creation. Share it privately. The worker can reuse this code to sign in from the mobile browser or RoadMap.
 3. Find the area of work on the map. Zoom to a neighborhood and load roads for the visible area. Select road segments, draw work lines, or combine the two methods. Use the time estimate to review work, travel between sections, and the total.
 4. Enter a title and field instructions. Turn on **Round trip** when the worker should retrace the outbound route, then choose the worker and issue the assignment. The worker receives the work lines, the round-trip setting, and the task details.
 
@@ -42,12 +42,12 @@ Road selection loads OpenStreetMap data for the visible area, up to 3 km per sid
 
 ## Mobile worker portal
 
-Open the [worker portal](http://127.0.0.1:5000/worker/) using the server address that the phone can reach. Sign in with the access code and open an assignment to see the instructions, work lines, and current status. The portal lets workers start work, mark the return leg on a round trip, and complete the assignment. Use the Android app to build and follow the driving route.
+Open the [worker portal](http://127.0.0.1:5000/worker/) using the server address that the phone can reach. Sign in with the access code and open an assignment to see the instructions, work lines, and current status. The portal lets workers start work, mark the return leg on a round trip, and complete the assignment. Use RoadMap on Android to build and follow the driving route.
 
-## Android client
+## RoadMap for Android
 
 1. Open the `app` directory in Android Studio with JDK 17 and Android SDK 35.
-2. Set `YANDEX_MAPKIT_KEY` in the local `app/local.properties` file or as a Gradle property. Use a valid Yandex MapKit key with driving route access enabled. The build embeds the key in the Android app.
+2. Set `YANDEX_MAPKIT_KEY` in the local `app/local.properties` file or as a Gradle property. Use a valid Yandex MapKit key with driving route access enabled. The build embeds the key in RoadMap.
 3. Keep the default address `http://10.0.2.2:5000/` for the emulator. To use another address, set `BACKEND_BASE_URL` in the same place. Use HTTPS for `release` builds.
 4. Run the debug build from Android Studio. Sign in with the worker access code and open an assignment. Allow precise location access while using the app to build the approach and measure work coverage.
 
@@ -55,15 +55,15 @@ Tap **Start work** to build the outbound driving route in the app with Yandex Ma
 
 For a round trip, tap **Start return leg** after finishing the outbound task route. The app reverses the task geometry locally, including the connections between work sections. The return ends at the first work section. Tap **Complete work** after the last required leg. If a road match fails, the app keeps the assigned lines visible and offers a retry. Check the phone's internet connection and the MapKit key's driving route access if route requests keep failing.
 
-Keep the Android app visible during active work to record GPS coverage. The app counts travel along assigned work lines. It counts repeated coverage on the same leg once. For a round trip, the outbound and return legs are measured separately and each contributes half of the total percentage. The app shares the phone's current position with the Yandex MapKit SDK to calculate the approach. For GPS progress, it syncs only the derived work-coverage ranges to the MapKiTYa server.
+Keep RoadMap visible during active work to record GPS coverage. The app counts travel along assigned work lines. It counts repeated coverage on the same leg once. For a round trip, the outbound and return legs are measured separately and each contributes half of the total percentage. RoadMap shares the phone's current position with the Yandex MapKit SDK to calculate the approach. For GPS progress, it syncs only the derived work-coverage ranges to the MapKiTYa server.
 
-The phone also needs a connection to the MapKiTYa server to receive assignments and sync status. Keep the portal or Android app open for live updates.
+The phone also needs a connection to the MapKiTYa server to receive assignments and sync status. Keep the portal or RoadMap open for live updates.
 
 For a phone connected by USB, enable and authorize USB debugging, set the debug build's `BACKEND_BASE_URL` to `http://127.0.0.1:5000/`, and run `adb reverse tcp:5000 tcp:5000` with the server running. You can also use `http://127.0.0.1:5000/worker/` in the phone's browser through the same USB connection. Use the same port in the app and the reverse command if you change `FLASK_PORT`.
 
 ## Dispatcher KML route-planning API and export
 
-These endpoints require a dispatcher session and support the separate KML workflow. Driving routes for issued assignments are built in the Android app.
+These endpoints require a dispatcher session and support the separate KML workflow. RoadMap builds the driving routes for issued assignments.
 
 | Step | Request |
 | --- | --- |
