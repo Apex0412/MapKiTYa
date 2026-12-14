@@ -44,5 +44,7 @@
     <string name="road_nav_voice_in_distance">Через %1$d метров. %2$s</string>
     <string name="road_nav_last_position">Последняя позиция</string>
     <string name="road_nav_paused">Пауза GPS</string>
-    <string name="road_nav_preview">Предварительный маршрут</string>
+    <string name="road_nav_preview">Предпросмотр</string>
+    <string name="road_nav_first_maneuver">До первого манёвра</string>
+    <string name="road_nav_preview_gps">Ждём точный GPS</string>
 </resources>

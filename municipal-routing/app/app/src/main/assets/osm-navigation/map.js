@@ -5,6 +5,7 @@ const stage = document.getElementById("map-stage");
 const map = L.map("map", {
   zoomControl: false,
   attributionControl: false,
+  zoomAnimation: false,
   minZoom: 3,
   maxZoom: 19,
   zoomSnap: .5,

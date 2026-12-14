@@ -430,7 +430,10 @@ class RoadNavigationActivity : AppCompatActivity() {
         map.showLocation(entrance.toMapPoint(), heading)
         map.setLocationStale(true)
         if (following) map.follow() else map.overview()
-        binding.navigationStage.setText(R.string.road_nav_preview)
+        val previewState = NavigationGuidance(preview).state
+        if (!previewState.blockedByUnmatchedRoute) {
+            renderGuidance(previewState, preview = preview)
+        }
     }
 
     private fun retryInitial() {
@@ -495,8 +498,12 @@ class RoadNavigationActivity : AppCompatActivity() {
         lastFix?.let(::guide)
     }
 
-    private fun renderGuidance(state: NavigationGuidanceState, entryMeters: Double? = null) {
-        val current = plan ?: return
+    private fun renderGuidance(
+        state: NavigationGuidanceState,
+        entryMeters: Double? = null,
+        preview: NavigationPlan? = null,
+    ) {
+        val current = preview ?: plan ?: return
         if (state.blockedByUnmatchedRoute) {
             showStatus(R.string.road_nav_partial, R.string.road_nav_retry, ::buildInitial)
             return
@@ -505,7 +512,7 @@ class RoadNavigationActivity : AppCompatActivity() {
             showStatus(R.string.road_nav_rerouting)
             return
         }
-        if (entryMeters == null && state.displayPoint == null && !state.arrived) {
+        if (preview == null && entryMeters == null && state.displayPoint == null && !state.arrived) {
             showStatus(R.string.road_nav_align)
             return
         }
@@ -542,16 +549,18 @@ class RoadNavigationActivity : AppCompatActivity() {
             navigationDistance.isVisible = distance != null
             navigationDistance.text = distance?.let(::formatDistance).orEmpty()
             navigationInstruction.text = when {
+                preview != null && maneuver != null -> getString(R.string.road_nav_first_maneuver)
                 previewOnly -> getString(R.string.road_nav_entry)
                 state.arrived -> getString(R.string.road_nav_arrived)
                 maneuver == null -> getString(if (current.isComplete) R.string.road_nav_finish else R.string.road_nav_until_gap)
                 else -> state.instruction.substringBefore(". Далее — ")
             }
-            navigationRoad.isVisible = street.isNotBlank()
-            navigationRoad.text = street
+            navigationRoad.isVisible = preview != null || street.isNotBlank()
+            navigationRoad.text = if (preview != null) getString(R.string.road_nav_preview_gps) else street
             navigationStats.isVisible = true
             navigationStageLabel.isVisible = true
             navigationStageLabel.text = when {
+                preview != null -> getString(R.string.road_nav_preview)
                 entryMeters != null -> getString(R.string.road_nav_departure, formatDistance(entryMeters))
                 state.arrived -> getString(R.string.road_nav_arrived)
                 leg?.kind == NavigationLegKind.APPROACH -> getString(R.string.road_nav_approach)
@@ -562,7 +571,7 @@ class RoadNavigationActivity : AppCompatActivity() {
             val seconds = if (state.arrived) 0.0 else current.secondsLeft(state.confirmedDistanceMeters)
             navigationDuration.text = getString(R.string.road_nav_minute, ceil(seconds / 60.0).roundToInt())
             navigationRemaining.text = formatDistance(state.remainingDistanceMeters)
-            navigationArrival.text = if (current.isComplete) {
+            navigationArrival.text = if (preview == null && current.isComplete) {
                 LocalTime.now().plusSeconds(seconds.toLong()).format(clockFormat)
             } else "—"
         }
