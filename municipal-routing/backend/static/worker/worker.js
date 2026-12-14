@@ -23,10 +23,12 @@ const state = {
 };
 let pendingSession;
 let pendingRefresh;
+let pendingTaskUpdate;
 let pendingLogout;
 let loginMode = "password";
 let profile;
 let profileRevision = 0;
+let savingProfile = false;
 let map;
 let mapKey;
 
@@ -124,6 +126,7 @@ function resetWorker() {
   state.listPhase = "loading";
   state.updating = false;
   pendingRefresh = null;
+  pendingTaskUpdate = null;
   closeProfile();
   closeMap();
   clearList();
@@ -300,6 +303,7 @@ function updateProfileProof() {
 }
 
 function setProfileBusy(busy) {
+  savingProfile = busy;
   byId("profile-save").disabled = busy;
   byId("profile-save").textContent = busy ? "Сохраняем…" : "Сохранить";
   byId("profile-close").disabled = busy;
@@ -310,7 +314,7 @@ function setProfileBusy(busy) {
 
 async function saveProfile(event) {
   event.preventDefault();
-  if (!profile || byId("profile-save").disabled) return;
+  if (!profile || savingProfile) return;
   clearErrors("profile-form", "profile-error", "profile-saved");
   const changes = profileChanges();
   const username = changes.username ?? profile.username;
@@ -345,6 +349,9 @@ async function saveProfile(event) {
   const revision = profileRevision;
   setProfileBusy(true);
   try {
+    // A password change refreshes the session cookie. Drain requests using the old cookie first.
+    await Promise.allSettled([pendingRefresh, pendingTaskUpdate]);
+    if (profileRevision !== revision) return;
     const data = await request("/profile", "PATCH", changes);
     if (profileRevision !== revision) return;
     renderProfile(data.profile);
@@ -362,7 +369,10 @@ async function saveProfile(event) {
       setText("profile-error", error.message);
     }
   } finally {
-    if (profileRevision === revision) setProfileBusy(false);
+    if (profileRevision === revision) {
+      setProfileBusy(false);
+      refreshTasks();
+    }
   }
 }
 
@@ -386,7 +396,7 @@ async function logout() {
 }
 
 function refreshTasks() {
-  if (!state.authenticated || state.updating || pendingLogout || pendingRefresh) return;
+  if (!state.authenticated || state.updating || savingProfile || pendingLogout || pendingRefresh) return;
   const session = state.session;
   const revision = state.listRevision;
   const appliesToCurrentList = () => state.session === session && state.listRevision === revision;
@@ -560,14 +570,15 @@ function nextTaskAction(task) {
 async function updateTask() {
   const task = selectedTask();
   const next = task && nextTaskAction(task);
-  if (!next || state.updating) return;
+  if (!next || state.updating || savingProfile) return;
   const session = state.session;
   state.updating = true;
   state.listRevision += 1;
   setText("action-error", "");
   renderDetail(task);
+  pendingTaskUpdate = request("/tasks/" + encodeURIComponent(task.id) + "/" + next.path, "POST", next.body);
   try {
-    const data = await request("/tasks/" + encodeURIComponent(task.id) + "/" + next.path, "POST", next.body);
+    const data = await pendingTaskUpdate;
     if (session !== state.session) return;
     const updatedTask = { ...task, ...next.change, ...data.task };
     state.tasks = state.tasks.map((item) => item === task ? updatedTask : item);
@@ -578,6 +589,7 @@ async function updateTask() {
     else if (selectedTask() === task) setText("action-error", error.message);
   } finally {
     if (state.session === session) {
+      pendingTaskUpdate = null;
       state.updating = false;
       renderViews();
       refreshTasks();
@@ -664,7 +676,7 @@ byId("profile-open").addEventListener("click", () => {
 byId("profile-close").addEventListener("click", closeProfile);
 byId("profile-dialog").addEventListener("cancel", (event) => {
   event.preventDefault();
-  if (!byId("profile-save").disabled) closeProfile();
+  if (!savingProfile) closeProfile();
 });
 byId("profile-retry").addEventListener("click", loadProfile);
 byId("profile-form").addEventListener("input", () => {
