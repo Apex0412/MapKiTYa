@@ -277,7 +277,6 @@ class MainActivity : AppCompatActivity() {
         route?.takeIf { it.taskId == selected.id }?.features.orEmpty().filter { feature ->
             feature.getAsJsonObject("properties")?.get("direction")?.asString == selected.routeLeg
         }
-    }
 
     private fun render() {
         val selected = task
