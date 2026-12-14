@@ -110,6 +110,10 @@
             <input id="task-title" type="text" maxlength="160" placeholder="Например, очистить улицу" required>
             <label for="instructions">Указания <span class="optional">необязательно</span></label>
             <textarea id="instructions" rows="3" maxlength="4000" placeholder="Что нужно выполнить"></textarea>
+            <label class="route-option" for="round-trip">
+              <input id="round-trip" type="checkbox" aria-labelledby="round-trip-label" aria-describedby="round-trip-help">
+              <span><span id="round-trip-label">Туда и обратно</span><small id="round-trip-help">Вернуться к месту начала работы</small></span>
+            </label>
             <button class="primary" id="submit-task" type="submit" disabled>Выдать задание</button>
             <button class="secondary" id="open-plan" type="button" disabled>Распределить автоматически</button>
             <p class="feedback" id="task-message" role="status"></p>

@@ -353,7 +353,8 @@ function renderTasks() {
     show.dataset.task = String(task.id);
     show.setAttribute("aria-pressed", String(String(task.id) === state.inspectedTask));
     const details = document.createElement("span");
-    details.textContent = `${statusNames[task.status] ?? task.status} · ${task.executor_name ?? "Исполнитель"}`;
+    const routeMode = task.round_trip ? " · Туда и обратно" : "";
+    details.textContent = `${statusNames[task.status] ?? task.status} · ${task.executor_name ?? "Исполнитель"}${routeMode}`;
     show.appendChild(details);
     row.appendChild(show);
     list.appendChild(row);
@@ -373,6 +374,11 @@ function selectTask(task, zoom = false) {
     const instructions = document.createElement("p");
     instructions.textContent = task.instructions || "Дополнительных указаний нет.";
     details.append(title, instructions);
+    if (task.round_trip) {
+      const routeMode = document.createElement("p");
+      routeMode.textContent = "Маршрут с возвратом к месту начала работы.";
+      details.appendChild(routeMode);
+    }
     if (task.features?.length) {
       layer?.addData(task.features);
       if (zoom && layer) fitBounds(layer.getBounds());
@@ -573,6 +579,7 @@ function currentJob() {
   return {
     title: byId("task-title").value.trim(),
     instructions: byId("instructions").value.trim(),
+    round_trip: byId("round-trip").checked,
   };
 }
 
@@ -612,13 +619,14 @@ byId("open-plan").addEventListener("click", () => {
 byId("plan-executors").addEventListener("change", clearPlan);
 byId("task-title").addEventListener("input", clearPlan);
 byId("instructions").addEventListener("input", clearPlan);
+byId("round-trip").addEventListener("change", clearPlan);
 byId("close-plan").addEventListener("click", () => byId("plan-dialog").close());
 byId("plan-dialog").addEventListener("cancel", (event) => {
   if (state.savingPlan) event.preventDefault();
 });
 byId("plan-dialog").addEventListener("close", clearPlan);
 
-function showPlan(groups) {
+function showPlan(groups, roundTrip) {
   const list = byId("plan-results");
   for (const group of groups) {
     const item = document.createElement("li");
@@ -632,7 +640,7 @@ function showPlan(groups) {
     list.appendChild(item);
   }
   byId("submit-plan").hidden = false;
-  message(byId("plan-message"), "Проверьте распределение перед выдачей.");
+  message(byId("plan-message"), roundTrip ? "Все задания с возвратом к месту начала работы." : "Проверьте распределение перед выдачей.");
 }
 
 byId("preview-plan").addEventListener("click", async () => {
@@ -653,7 +661,7 @@ byId("preview-plan").addEventListener("click", async () => {
       return;
     }
     state.plan = planned.map((group) => ({ ...job, executor_id: Number(group.executor_id), features: group.features }));
-    showPlan(planned);
+    showPlan(planned, job.round_trip);
   } catch (error) {
     if (state.planRevision === revision) message(byId("plan-message"), error.message, true);
   } finally {
@@ -685,8 +693,8 @@ byId("submit-plan").addEventListener("click", async () => {
 byId("task-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
-  const title = byId("task-title").value.trim();
-  if (!title || !state.selection.size || form.dataset.sending === "true") {
+  const job = currentJob();
+  if (!job.title || !state.selection.size || form.dataset.sending === "true") {
     message(byId("task-message"), "Укажите название и выберите участки.", true);
     return;
   }
@@ -703,9 +711,8 @@ byId("task-form").addEventListener("submit", async (event) => {
   message(byId("task-message"), "Выдаём задание…");
   try {
     await request("/api/dispatch/tasks", {
+      ...job,
       executor_id: Number(executorId),
-      title,
-      instructions: byId("instructions").value.trim(),
       features: selection.map(([, entry]) => entry.feature),
     });
     if (state.sessionGeneration !== generation) return;
