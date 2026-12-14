@@ -3,6 +3,8 @@
     <string name="worker_brand">RoadMap</string>
     <string name="worker_role">Кабинет исполнителя</string>
     <string name="worker_jobs">Задания</string>
+    <string name="worker_collapse_task">Свернуть задание</string>
+    <string name="worker_expand_task">Развернуть задание</string>
     <string name="worker_jobs_count">Задания · %1$d</string>
     <string name="worker_sign_in_title">Вход исполнителя</string>
     <string name="worker_sign_in_help">Введите код, полученный от диспетчера.</string>

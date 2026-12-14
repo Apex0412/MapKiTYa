@@ -199,6 +199,7 @@
     </FrameLayout>
 
     <LinearLayout
+        android:id="@+id/workerTaskPanel"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@drawable/worker_sheet_background"
@@ -208,182 +209,196 @@
         android:paddingEnd="22dp"
         android:paddingBottom="14dp">
 
-        <View
-            android:layout_width="38dp"
-            android:layout_height="4dp"
+        <FrameLayout
+            android:id="@+id/workerTaskHandle"
+            android:layout_width="116dp"
+            android:layout_height="15dp"
             android:layout_gravity="center_horizontal"
-            android:layout_marginBottom="11dp"
-            android:background="@drawable/worker_sheet_handle"
-            android:importantForAccessibility="no" />
+            android:importantForAccessibility="no">
 
-        <TextView
-            android:id="@+id/workerState"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:accessibilityLiveRegion="polite"
-            android:background="@drawable/worker_badge_background"
-            android:fontFamily="sans-serif-medium"
-            android:paddingStart="10dp"
-            android:paddingTop="4dp"
-            android:paddingEnd="10dp"
-            android:paddingBottom="4dp"
-            android:textColor="@color/worker_phase_ink"
-            android:textSize="13sp"
-            android:visibility="gone" />
-
-        <TextView
-            android:id="@+id/workerTitle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:ellipsize="end"
-            android:fontFamily="sans-serif-medium"
-            android:maxLines="2"
-            android:text="@string/worker_sign_in_title"
-            android:textColor="@color/worker_sheet_text"
-            android:textSize="27sp" />
-
-        <TextView
-            android:id="@+id/workerInstructions"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
-            android:ellipsize="end"
-            android:maxLines="3"
-            android:text="@string/worker_sign_in_help"
-            android:textColor="@color/worker_sheet_secondary"
-            android:textSize="15sp" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/workerReadMore"
-            style="@style/Widget.MaterialComponents.Button.TextButton"
-            android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:text="@string/worker_read_more"
-            android:textAllCaps="false"
-            android:textColor="@color/worker_phase_ink"
-            android:visibility="gone" />
-
-        <EditText
-            android:id="@+id/workerCode"
-            android:layout_width="match_parent"
-            android:layout_height="55dp"
-            android:layout_marginTop="12dp"
-            android:background="@drawable/worker_input_background"
-            android:hint="@string/worker_code"
-            android:imeOptions="actionGo"
-            android:inputType="textVisiblePassword|textCapCharacters|textNoSuggestions"
-            android:maxLength="30"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
-            android:singleLine="true"
-            android:textColor="@color/worker_sheet_text"
-            android:textColorHint="@color/worker_sheet_secondary"
-            android:textSize="17sp" />
+            <View
+                android:layout_width="38dp"
+                android:layout_height="4dp"
+                android:layout_gravity="center_horizontal|center_vertical"
+                android:background="@drawable/worker_sheet_handle"
+                android:importantForAccessibility="no" />
+        </FrameLayout>
 
         <LinearLayout
-            android:id="@+id/workerApproach"
+            android:id="@+id/workerTaskPanelContent"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:gravity="center_vertical"
-            android:visibility="gone">
+            android:orientation="vertical">
 
             <TextView
-                android:id="@+id/workerApproachLabel"
-                android:layout_width="0dp"
+                android:id="@+id/workerState"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="7dp"
-                android:layout_weight="1"
                 android:accessibilityLiveRegion="polite"
-                android:textColor="@color/worker_sheet_text"
-                android:textSize="13sp" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/workerApproachAction"
-                style="@style/Widget.MaterialComponents.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="48dp"
-                android:text="@string/worker_approach_retry"
-                android:textAllCaps="false"
+                android:background="@drawable/worker_badge_background"
+                android:fontFamily="sans-serif-medium"
+                android:paddingStart="10dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="4dp"
                 android:textColor="@color/worker_phase_ink"
-                android:textSize="13sp" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/workerProgress"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="9dp"
-            android:orientation="vertical"
-            android:visibility="gone">
+                android:textSize="13sp"
+                android:visibility="gone" />
 
             <TextView
-                android:id="@+id/workerProgressLabel"
+                android:id="@+id/workerTitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
-                android:textColor="@color/worker_phase_ink"
-                android:textSize="14sp" />
+                android:maxLines="2"
+                android:text="@string/worker_sign_in_title"
+                android:textColor="@color/worker_sheet_text"
+                android:textSize="27sp" />
 
-            <com.google.android.material.progressindicator.LinearProgressIndicator
-                android:id="@+id/workerProgressBar"
+            <TextView
+                android:id="@+id/workerInstructions"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:importantForAccessibility="no"
-                android:max="100"
-                app:indicatorColor="@color/worker_phase_ink"
-                app:trackColor="@color/worker_phase_mint"
-                app:trackCornerRadius="3dp"
-                app:trackThickness="5dp" />
+                android:layout_marginTop="5dp"
+                android:ellipsize="end"
+                android:maxLines="3"
+                android:text="@string/worker_sign_in_help"
+                android:textColor="@color/worker_sheet_secondary"
+                android:textSize="15sp" />
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/workerProgressPermission"
+                android:id="@+id/workerReadMore"
                 style="@style/Widget.MaterialComponents.Button.TextButton"
                 android:layout_width="wrap_content"
                 android:layout_height="48dp"
-                android:text="@string/worker_progress_precise_permission"
+                android:text="@string/worker_read_more"
                 android:textAllCaps="false"
                 android:textColor="@color/worker_phase_ink"
                 android:visibility="gone" />
+
+            <EditText
+                android:id="@+id/workerCode"
+                android:layout_width="match_parent"
+                android:layout_height="55dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/worker_input_background"
+                android:hint="@string/worker_code"
+                android:imeOptions="actionGo"
+                android:inputType="textVisiblePassword|textCapCharacters|textNoSuggestions"
+                android:maxLength="30"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:singleLine="true"
+                android:textColor="@color/worker_sheet_text"
+                android:textColorHint="@color/worker_sheet_secondary"
+                android:textSize="17sp" />
+
+            <LinearLayout
+                android:id="@+id/workerApproach"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/workerApproachLabel"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="7dp"
+                    android:layout_weight="1"
+                    android:accessibilityLiveRegion="polite"
+                    android:textColor="@color/worker_sheet_text"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/workerApproachAction"
+                    style="@style/Widget.MaterialComponents.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:text="@string/worker_approach_retry"
+                    android:textAllCaps="false"
+                    android:textColor="@color/worker_phase_ink"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/workerProgress"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="9dp"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/workerProgressLabel"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:textColor="@color/worker_phase_ink"
+                    android:textSize="14sp" />
+
+                <com.google.android.material.progressindicator.LinearProgressIndicator
+                    android:id="@+id/workerProgressBar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:importantForAccessibility="no"
+                    android:max="100"
+                    app:indicatorColor="@color/worker_phase_ink"
+                    app:trackColor="@color/worker_phase_mint"
+                    app:trackCornerRadius="3dp"
+                    app:trackThickness="5dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/workerProgressPermission"
+                    style="@style/Widget.MaterialComponents.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:text="@string/worker_progress_precise_permission"
+                    android:textAllCaps="false"
+                    android:textColor="@color/worker_phase_ink"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/workerError"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:accessibilityLiveRegion="polite"
+                android:textColor="@color/worker_sheet_error"
+                android:textSize="13sp"
+                android:visibility="gone" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/workerRouteRetry"
+                style="@style/Widget.MaterialComponents.Button.TextButton"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="@string/worker_route_retry"
+                android:textAllCaps="false"
+                android:textColor="@color/worker_phase_ink"
+                android:visibility="gone" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/workerAction"
+                android:layout_width="match_parent"
+                android:layout_height="58dp"
+                android:layout_marginTop="9dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="@string/worker_sign_in"
+                android:textAllCaps="false"
+                android:textColor="@color/worker_mint_ink"
+                android:textSize="16sp"
+                app:backgroundTint="@color/worker_mint"
+                app:cornerRadius="17dp"
+                app:icon="@drawable/ic_worker_forward"
+                app:iconGravity="textEnd"
+                app:iconPadding="8dp"
+                app:iconTint="@color/worker_mint_ink" />
         </LinearLayout>
-
-        <TextView
-            android:id="@+id/workerError"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
-            android:accessibilityLiveRegion="polite"
-            android:textColor="@color/worker_sheet_error"
-            android:textSize="13sp"
-            android:visibility="gone" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/workerRouteRetry"
-            style="@style/Widget.MaterialComponents.Button.TextButton"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:text="@string/worker_route_retry"
-            android:textAllCaps="false"
-            android:textColor="@color/worker_phase_ink"
-            android:visibility="gone" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/workerAction"
-            android:layout_width="match_parent"
-            android:layout_height="58dp"
-            android:layout_marginTop="9dp"
-            android:fontFamily="sans-serif-medium"
-            android:text="@string/worker_sign_in"
-            android:textAllCaps="false"
-            android:textColor="@color/worker_mint_ink"
-            android:textSize="16sp"
-            app:backgroundTint="@color/worker_mint"
-            app:cornerRadius="17dp"
-            app:icon="@drawable/ic_worker_forward"
-            app:iconGravity="textEnd"
-            app:iconPadding="8dp"
-            app:iconTint="@color/worker_mint_ink" />
     </LinearLayout>
 </LinearLayout>

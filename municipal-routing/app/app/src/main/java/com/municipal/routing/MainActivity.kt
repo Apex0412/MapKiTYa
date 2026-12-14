@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
+import android.view.MotionEvent
+import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
@@ -12,6 +14,8 @@ import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -37,6 +41,7 @@ import com.municipal.routing.worker.hasWorkerLines
 import com.municipal.routing.worker.workerLines
 import com.yandex.mapkit.MapKitFactory
 import java.io.IOException
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -73,6 +78,8 @@ class MainActivity : AppCompatActivity() {
     private var foreground = false
     private var approach: TaskApproach? = null
     private var approachRequest: Job? = null
+    private var taskPanelCollapsed = false
+    private var renderedTaskPanel: Pair<Boolean, Boolean>? = null
 
     private val task: WorkerTask?
         get() = tasks.firstOrNull { it.id == selectedTaskId }
@@ -91,6 +98,9 @@ class MainActivity : AppCompatActivity() {
             binding.workerProgressPermission, api, locationControls::requestPreciseForProgress,
         )
         selectedTaskId = savedInstanceState?.getInt(SELECTED_TASK, -1)?.takeIf { it >= 0 }
+        taskPanelCollapsed = savedInstanceState?.getBoolean(TASK_PANEL_COLLAPSED)
+            ?: getPreferences(MODE_PRIVATE).getBoolean(TASK_PANEL_COLLAPSED, false)
+        bindTaskPanelGesture()
 
         binding.workerAction.setOnClickListener { handlePrimaryAction() }
         binding.workerQueue.setOnClickListener { showTaskList() }
@@ -163,8 +173,59 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         selectedTaskId?.let { outState.putInt(SELECTED_TASK, it) }
+        outState.putBoolean(TASK_PANEL_COLLAPSED, taskPanelCollapsed)
         super.onSaveInstanceState(outState)
     }
+
+    private fun bindTaskPanelGesture() {
+        var initialY = 0f
+        binding.workerTaskHandle.setOnTouchListener { _, event ->
+            if (signedIn != true || task == null) return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> initialY = event.rawY
+                MotionEvent.ACTION_UP -> {
+                    val delta = event.rawY - initialY
+                    if (delta >= panelDp(24) && !taskPanelCollapsed) setTaskPanelCollapsed(true)
+                    if (delta <= -panelDp(24) && taskPanelCollapsed) setTaskPanelCollapsed(false)
+                }
+            }
+            true
+        }
+    }
+
+    private fun setTaskPanelCollapsed(collapsed: Boolean) {
+        if (signedIn != true || task == null || taskPanelCollapsed == collapsed) return
+        taskPanelCollapsed = collapsed
+        getPreferences(MODE_PRIVATE).edit().putBoolean(TASK_PANEL_COLLAPSED, collapsed).apply()
+        renderTaskPanel(true)
+    }
+
+    private fun renderTaskPanel(hasTask: Boolean) {
+        val collapsed = hasTask && taskPanelCollapsed
+        val state = hasTask to collapsed
+        if (renderedTaskPanel == state) return
+        renderedTaskPanel = state
+        binding.workerTaskPanelContent.isVisible = !collapsed
+        val panel = binding.workerTaskPanel
+        panel.setPaddingRelative(panel.paddingStart, panelDp(if (hasTask) 3 else 10), panel.paddingEnd, panelDp(if (collapsed) 6 else 14))
+
+        val handle = binding.workerTaskHandle
+        handle.layoutParams = handle.layoutParams.apply { height = panelDp(if (hasTask) 48 else 15) }
+        handle.isFocusable = hasTask
+        handle.importantForAccessibility = if (hasTask) View.IMPORTANT_FOR_ACCESSIBILITY_YES else View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        handle.contentDescription = if (hasTask) getString(if (collapsed) R.string.worker_expand_task else R.string.worker_collapse_task) else null
+        ViewCompat.removeAccessibilityAction(handle, AccessibilityActionCompat.ACTION_EXPAND.id)
+        ViewCompat.removeAccessibilityAction(handle, AccessibilityActionCompat.ACTION_COLLAPSE.id)
+        if (hasTask) {
+            val action = if (collapsed) AccessibilityActionCompat.ACTION_EXPAND else AccessibilityActionCompat.ACTION_COLLAPSE
+            ViewCompat.replaceAccessibilityAction(handle, action, handle.contentDescription) { _, _ ->
+                setTaskPanelCollapsed(!collapsed)
+                true
+            }
+        }
+    }
+
+    private fun panelDp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 
     private fun createMap() {
         initializedMap = true
@@ -480,6 +541,7 @@ class MainActivity : AppCompatActivity() {
     private fun render() {
         val selected = task
         val authenticated = signedIn == true
+        renderTaskPanel(authenticated && selected != null)
         val activeCount = tasks.count { it.status != "completed" }
         val source = routeSource(selected)
         val displayRoute = route?.takeIf { it.source == source }
@@ -637,6 +699,7 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val SELECTED_TASK = "selected_worker_task"
+        const val TASK_PANEL_COLLAPSED = "worker_task_panel_collapsed"
         const val POLL_DELAY_MS = 8_000L
         const val YANDEX_MAPS_TERMS = "https://yandex.ru/legal/maps_termsofuse"
         const val YANDEX_MAPKIT_TERMS = "https://yandex.ru/legal/maps_api/ru/"
