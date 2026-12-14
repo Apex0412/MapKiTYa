@@ -1,7 +1,5 @@
 # MapKiTYa
 
-MapKiTYa — прототип планирования маршрутов муниципальной спецтехники. Сервер на Flask загружает границы и линии из KML, делит территорию на зоны, распределяет работу между машинами и экспортирует маршруты в KML и GeoJSON. Android-клиент на Kotlin показывает слои карты и запускает расчёты через API сервера.
+MapKiTYa is a route-planning prototype for municipal fleet dispatchers. It imports work boundaries and road segments from KML, divides the service area into zones, and assigns work to vehicles. The Flask API builds routes from a depot, includes travel between work segments, and exports the results as KML or GeoJSON. The Kotlin Android client displays map layers and runs the planning workflow.
 
-[Установка и проверка](municipal-routing/README.md) · [Лицензия MIT](LICENSE)
-
-MapKiTYa is a municipal fleet routing prototype with a Flask API and a Kotlin Android client. It reads KML boundaries and line segments, assigns work by zone, and exports planned routes to KML and GeoJSON.
+[Setup and verification](municipal-routing/README.md) · [MIT license](LICENSE)
