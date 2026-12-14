@@ -30,6 +30,8 @@ To test from another device on a trusted local network, bind `FLASK_HOST` to the
 3. Find the area of work on the map. Zoom to a neighborhood and load roads for the visible area. Select the road segments to assign, draw your own sections, or combine the two methods.
 4. Enter a title and any field instructions. Turn on **Round trip** when the worker should retrace the outbound route. Choose the worker and issue the assignment.
 
+Open **Workers** from the dispatcher header to add, rename, or remove a worker. Removal revokes the access code and preserves completed work in the history. If the worker still has open tasks, choose an active replacement to reissue those tasks in the same operation.
+
 For automatic distribution, select the workers and review the proposed groups before issuing the tasks together. The planner keeps nearby work together where practical and balances the groups by road length or zone perimeter. The dispatcher reviews the chosen sections and tracks assignment status. Route generation starts from the worker's assignment after they start work.
 
 Road selection loads OpenStreetMap data for the visible area, up to 3 km per side. Zoom in if the area is too large or the result is cut off. Drawing remains available if the road-data service is busy. Set `DISPATCH_OVERPASS_URL` to use a different Overpass endpoint. Set `DISPATCH_ROADS_SNAPSHOT` to a local OpenStreetMap GeoJSON file containing a `FeatureCollection`, its WGS84 `bbox`, and `LineString` road features. The site labels sections loaded from this snapshot.

@@ -5,9 +5,9 @@
     <application
         android:name=".MunicipalRoutingApplication"
         android:allowBackup="true"
-        android:icon="@drawable/ic_app"
+        android:icon="@mipmap/worker_launcher"
         android:label="@string/worker_brand"
-        android:roundIcon="@drawable/ic_app"
+        android:roundIcon="@mipmap/worker_launcher"
         android:supportsRtl="true"
         android:theme="@style/Theme.MapKiTYa.Worker">
         <activity
