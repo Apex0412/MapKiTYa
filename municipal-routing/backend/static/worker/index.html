@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#173d35">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Задания · MapKiTYa</title>
+  <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/static/worker/worker.css">
+  <script src="/static/vendor/leaflet/leaflet.js" defer></script>
+  <script src="/static/worker/worker.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <span class="brand"><span class="brand-mark" aria-hidden="true"></span>MapKiTYa</span>
+      <button type="button" class="sign-out" id="sign-out" hidden>Выйти</button>
+    </div>
+  </header>
+
+  <main class="shell main">
+    <section class="card welcome" id="session-loading" aria-label="Вход">
+      <h1>Задания исполнителя</h1>
+      <p id="session-message" role="status">Проверяем вход…</p>
+      <button type="button" class="button secondary" id="session-retry" hidden>Повторить</button>
+    </section>
+
+    <section class="card welcome" id="login-view" aria-labelledby="login-title" hidden>
+      <h1 id="login-title">Задания исполнителя</h1>
+      <p>Введите код, который вы получили от диспетчера.</p>
+      <form id="login-form">
+        <label for="code">Код доступа</label>
+        <input id="code" name="code" type="text" required maxlength="128"
+          autocomplete="one-time-code" autocapitalize="off" spellcheck="false"
+          aria-describedby="login-error">
+        <p id="login-error" class="field-error" role="alert" hidden></p>
+        <button class="button primary" id="login-submit" type="submit">Войти</button>
+      </form>
+    </section>
+
+    <section id="worker-view" hidden>
+      <div id="app-notice" class="notice" role="alert" hidden></div>
+      <div id="task-list-view">
+        <section class="overview" aria-labelledby="list-title">
+          <p id="worker-name" class="worker-name" hidden></p>
+          <h1 id="list-title" tabindex="-1">Мои задания</h1>
+          <p class="connection" id="connection" role="status">Обновляем список…</p>
+        </section>
+
+        <div class="list-controls">
+          <div class="filters" role="group" aria-label="Показать задания">
+            <button type="button" data-filter="active" aria-pressed="true">Текущие <span id="active-count">0</span></button>
+            <button type="button" data-filter="completed" aria-pressed="false">Завершённые <span id="completed-count">0</span></button>
+          </div>
+          <button type="button" class="refresh-button" id="list-refresh" hidden>Обновить</button>
+        </div>
+
+        <div class="card empty" id="list-message" hidden>
+          <h2 id="list-message-title"></h2>
+          <p id="list-message-body"></p>
+          <button type="button" class="button secondary" id="list-retry" hidden>Повторить</button>
+        </div>
+        <ul class="task-list" id="task-list" aria-label="Задания"></ul>
+      </div>
+
+      <article id="task-detail" aria-labelledby="task-title" hidden>
+        <button type="button" class="back-button" id="task-back"><span aria-hidden="true">←</span> К заданиям</button>
+        <div class="task-heading">
+          <span class="badge" id="task-status"></span>
+          <h1 id="task-title" tabindex="-1"></h1>
+          <p class="muted" id="task-meta" hidden></p>
+        </div>
+
+        <section class="card instructions" id="instructions-card" aria-labelledby="instructions-title" hidden>
+          <h2 id="instructions-title">Что сделать</h2>
+          <p id="task-instructions"></p>
+        </section>
+
+        <section class="card map-card" aria-labelledby="map-title">
+          <div class="section-heading">
+            <h2 id="map-title">Место работы</h2>
+            <a class="directions" id="directions" target="_blank" rel="noopener noreferrer" hidden>
+              Как добраться <span aria-hidden="true">↗</span>
+            </a>
+          </div>
+          <div class="map" id="task-map" role="region" aria-label="Карта места работы" hidden></div>
+          <p class="map-note" id="map-note" role="status" hidden></p>
+        </section>
+
+        <div class="task-action" id="task-action" hidden>
+          <p id="action-error" class="field-error" role="alert" hidden></p>
+          <button type="button" class="button primary" id="action-button"></button>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <template id="task-template">
+    <li>
+      <button class="card task-card" type="button">
+        <span class="task-copy">
+          <span class="badge"></span>
+          <span class="task-card-title"></span>
+          <span class="task-summary"></span>
+          <time class="task-time"></time>
+        </span>
+        <span class="task-arrow" aria-hidden="true">→</span>
+      </button>
+    </li>
+  </template>
+  <noscript><p class="shell">Включите JavaScript, чтобы открыть задания.</p></noscript>
+</body>
+</html>
