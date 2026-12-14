@@ -75,8 +75,12 @@ def _overpass_elements(endpoint, bounds):
     try:
         with requests.post(
             endpoint,
-            data={"data": query},
-            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+            data=query,
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept": "application/json",
+                "Content-Type": "text/plain",
+            },
             timeout=(4, 12),
             stream=True,
             allow_redirects=False,
