@@ -16,6 +16,13 @@
       <p class="brand"><span class="brand-mark" aria-hidden="true"></span>MapKiTYa</p>
       <span class="header-rule" aria-hidden="true"></span>
       <span class="workspace-label">Диспетчерская</span>
+      <nav class="workspace-actions" aria-label="Диспетчерская">
+        <div class="view-switch" aria-label="Задания">
+          <button class="switch-button" id="show-compose" type="button" aria-pressed="true" title="Создать задание"><span class="ui-icon icon-plus" aria-hidden="true"></span>Создать</button>
+          <button class="switch-button" id="show-tasks" type="button" aria-pressed="false" title="Выданные задания"><span class="ui-icon icon-list" aria-hidden="true"></span>Выданные</button>
+        </div>
+        <button id="manage-executors" type="button" title="Исполнители"><span class="ui-icon icon-people" aria-hidden="true"></span>Исполнители</button>
+      </nav>
       <button class="topbar-button" id="logout" type="button" hidden><span class="ui-icon icon-exit" aria-hidden="true"></span>Выйти</button>
     </div>
   </header>
@@ -39,56 +46,45 @@
   </main>
 
   <main class="workspace" id="dispatch-view" hidden>
-    <div class="workspace-heading">
-      <h1>Планирование работ</h1>
-      <div class="workspace-actions">
-        <button id="manage-executors" type="button"><span class="ui-icon icon-people" aria-hidden="true"></span>Исполнители</button>
-        <div class="view-switch" aria-label="Раздел диспетчерской">
-          <button class="switch-button" id="show-compose" type="button" aria-pressed="true"><span class="ui-icon icon-plus" aria-hidden="true"></span>Создать</button>
-          <button class="switch-button" id="show-tasks" type="button" aria-pressed="false"><span class="ui-icon icon-list" aria-hidden="true"></span>Выданные</button>
-        </div>
+    <h1 class="accessible-only">Планирование работ</h1>
+    <section class="map-panel" aria-label="Карта участков">
+      <div class="map-shell">
+        <div id="map" aria-label="Интерактивная карта дорожных участков" aria-describedby="map-help"></div>
+        <footer class="map-footer">
+          <span><i class="legend-line roads-line" aria-hidden="true"></i> Дороги</span>
+          <span><i class="legend-line selection-line" aria-hidden="true"></i> Выбрано</span>
+          <span><i class="legend-line draft-line" aria-hidden="true"></i> Выдано</span>
+        </footer>
       </div>
-    </div>
-
-    <div class="workspace-grid">
-      <section class="map-panel" aria-labelledby="map-heading">
-        <div class="panel-heading map-heading">
-          <div class="panel-title">
-            <span class="panel-icon"><span class="ui-icon icon-map" aria-hidden="true"></span></span>
-            <div>
-            <h2 id="map-heading">Карта участков</h2>
-            <p id="map-help">Загрузите дороги для текущей области и нажмите на нужные участки.</p>
-            </div>
+      <div class="map-chrome">
+        <div class="map-toolbar" id="map-toolbar">
+          <div class="map-tools" aria-label="Инструменты карты">
+            <button class="tool-button" data-mode="select" type="button" aria-pressed="true"><span class="ui-icon icon-road" aria-hidden="true"></span>Участки дорог</button>
+            <button class="tool-button" data-mode="line" type="button" aria-pressed="false"><span class="ui-icon icon-line" aria-hidden="true"></span>Линия</button>
+            <button class="tool-button" data-mode="area" type="button" aria-pressed="false"><span class="ui-icon icon-area" aria-hidden="true"></span>Зона</button>
+          </div>
+          <div class="load-controls" id="load-controls">
+            <button class="load-button" id="load-roads" type="button"><span class="ui-icon icon-load" aria-hidden="true"></span>Загрузить дороги</button>
+            <button class="tool-button local-roads" id="load-local" type="button" title="Загрузить дороги из RoadCity.kml"><span class="ui-icon icon-file" aria-hidden="true"></span>Из файла</button>
+          </div>
+          <div class="draw-controls" id="draw-controls" hidden>
+            <button class="tool-button" id="undo-point" type="button" disabled>Убрать точку</button>
+            <button class="load-button" id="finish-drawing" type="button" disabled>Завершить</button>
+            <button class="tool-button" id="cancel-drawing" type="button">Отменить</button>
           </div>
           <button class="fit-button" id="fit-selection" type="button" hidden><span class="ui-icon icon-target" aria-hidden="true"></span>Показать выбранное</button>
         </div>
-        <div class="map-toolbar" id="map-toolbar">
-            <div class="map-tools" aria-label="Инструменты карты">
-              <button class="tool-button" data-mode="select" type="button" aria-pressed="true"><span class="ui-icon icon-road" aria-hidden="true"></span>Участки дорог</button>
-              <button class="tool-button" data-mode="line" type="button" aria-pressed="false"><span class="ui-icon icon-line" aria-hidden="true"></span>Линия</button>
-              <button class="tool-button" data-mode="area" type="button" aria-pressed="false"><span class="ui-icon icon-area" aria-hidden="true"></span>Зона</button>
-            </div>
-            <div class="load-controls" id="load-controls">
-              <button class="load-button" id="load-roads" type="button"><span class="ui-icon icon-load" aria-hidden="true"></span>Загрузить дороги</button>
-              <button class="tool-button local-roads" id="load-local" type="button" title="Загрузить дороги из RoadCity.kml"><span class="ui-icon icon-file" aria-hidden="true"></span>Из файла</button>
-            </div>
-            <div class="draw-controls" id="draw-controls" hidden>
-              <button class="tool-button" id="undo-point" type="button" disabled>Убрать точку</button>
-              <button class="load-button" id="finish-drawing" type="button" disabled>Завершить</button>
-              <button class="tool-button" id="cancel-drawing" type="button">Отменить</button>
-            </div>
-        </div>
-        <div class="map-shell">
-          <div id="map" aria-label="Интерактивная карта дорожных участков" aria-describedby="map-help"></div>
-          <p class="map-note" id="map-message" role="status"></p>
-          <footer class="map-footer">
-            <span><i class="legend-line roads-line" aria-hidden="true"></i> Дороги</span>
-            <span><i class="legend-line selection-line" aria-hidden="true"></i> Выбрано</span>
-            <span><i class="legend-line draft-line" aria-hidden="true"></i> Выдано</span>
-          </footer>
-        </div>
-      </section>
-
+        <p class="map-help" id="map-help">Загрузите дороги для текущей области и нажмите на нужные участки.</p>
+        <p class="map-note" id="map-message" role="status"></p>
+      </div>
+    </section>
+    <input class="composer-toggle accessible-only" id="composer-toggle" type="checkbox">
+    <label class="composer-toggle-button" for="composer-toggle">
+      <span class="ui-icon icon-list" aria-hidden="true"></span>
+      <span class="composer-expand">Задание</span>
+      <span class="composer-collapse">Свернуть</span>
+    </label>
+    <div class="workspace-overlays">
       <aside class="inspector" id="compose-panel" aria-labelledby="compose-heading">
         <div class="panel-heading">
           <div class="panel-title">
