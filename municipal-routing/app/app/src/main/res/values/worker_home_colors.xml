@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="worker_home_surface">#FFFFFF</color>
+    <color name="worker_home_background">#EDF3F7</color>
+    <color name="worker_home_ink">#122540</color>
+    <color name="worker_home_secondary">#4F6279</color>
+    <color name="worker_home_border">#D9E3EF</color>
+    <color name="worker_home_blue">#1B47D7</color>
+    <color name="worker_home_blue_soft">#E9EFFF</color>
+    <color name="worker_home_teal">#006E6D</color>
+    <color name="worker_home_teal_soft">#DAF3ED</color>
+    <color name="worker_home_primary_disabled">#DBE3F4</color>
+    <color name="worker_home_disabled_ink">#455B81</color>
+    <color name="worker_home_map_work">#008A7E</color>
+    <color name="worker_home_map_approach">#2156EA</color>
+    <color name="worker_home_map_transfer">#64748B</color>
+    <color name="worker_home_map_assignment">#A52156EA</color>
+    <color name="worker_home_map_unmatched">#A65000</color>
+</resources>

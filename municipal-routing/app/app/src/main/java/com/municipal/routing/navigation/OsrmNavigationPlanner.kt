@@ -76,8 +76,12 @@ internal data class NavigationPlan private constructor(val legs: List<Navigation
     val durationSeconds: Double get() = legs.filter { it.isRouted }.sumOf { it.durationSeconds }
     val unmatchedWorkIndices: List<Int>
         get() = legs.filter { it.kind == NavigationLegKind.UNMATCHED_WORK }.mapNotNull { it.workIndex }
-    val missingTransfers: Int get() = legs.count { it.kind == NavigationLegKind.TRANSFER && !it.isRouted }
-    val isComplete: Boolean get() = legs.any { it.kind == NavigationLegKind.WORK } && legs.all { it.isRouted }
+    val missingTransfers: Int get() = legs.count { it.kind == NavigationLegKind.TRANSFER && !it.isRouted } +
+        legs.zipWithNext(::hasBrokenJoin).count { it }
+    val hasDiscontinuousJoin: Boolean get() = legs.any { it.isInferredJoinBreak() } ||
+        legs.zipWithNext(::hasBrokenJoin).any { it }
+    val isComplete: Boolean get() = legs.any { it.kind == NavigationLegKind.WORK } && legs.all { it.isRouted } &&
+        !hasDiscontinuousJoin
 
     fun withoutApproach(): NavigationPlan = fromLegs(legs.filterNot { it.kind == NavigationLegKind.APPROACH }, returning)
 
@@ -87,12 +91,28 @@ internal data class NavigationPlan private constructor(val legs: List<Navigation
     }
 
     /** The index refers to this plan's leg list. Every later work line stays in the suffix. */
-    fun remainingFromLeg(index: Int): NavigationPlan = fromLegs(legs.drop(index), returning)
+    fun remainingFromLeg(index: Int): NavigationPlan {
+        val remaining = legs.drop(index)
+        val first = remaining.firstOrNull()
+        // Landing explicitly on a break must not start guidance on the far side of it.
+        val suffix = if (first != null && first.isInferredJoinBreak()) {
+            listOf(missingTransfer(null)) + remaining.drop(1)
+        } else remaining
+        return fromLegs(suffix, returning)
+    }
 
     companion object {
         fun fromLegs(legs: List<NavigationLeg>, returning: Boolean = false): NavigationPlan {
+            val continuousLegs = buildList<NavigationLeg> {
+                for (leg in legs) {
+                    if (leg.isInferredJoinBreak()) continue
+                    val previous = lastOrNull()
+                    if (previous != null && hasBrokenJoin(previous, leg)) add(inferredJoinBreak())
+                    add(leg)
+                }
+            }
             var offset = 0.0
-            return NavigationPlan(legs.map { leg ->
+            return NavigationPlan(continuousLegs.map { leg ->
                 val begin = offset
                 if (leg.isRouted) offset += pathLength(leg.geometry)
                 val lengths = leg.steps.map { pathLength(it.geometry) }
@@ -175,7 +195,7 @@ internal class OsrmNavigationPlanner(baseUrl: String, transport: OkHttpClient = 
     }
 
     private suspend fun buildReturn(outbound: NavigationPlan, budget: RequestBudget): NavigationPlan {
-        val reverse = outbound.legs.asReversed().map { leg ->
+        val reverse = outbound.legs.asReversed().filterNot { it.isInferredJoinBreak() }.map { leg ->
             val expected = leg.geometry.asReversed()
             val index = if (leg.kind == NavigationLegKind.TRANSFER) leg.workIndex?.minus(1) else leg.workIndex
             val matched = if (leg.isRouted) match(expected, budget, exact = true) else null
@@ -363,10 +383,25 @@ internal class OsrmNavigationPlanner(baseUrl: String, transport: OkHttpClient = 
 }
 
 private const val JOIN_METERS = 2.0
+private const val MAX_LEG_JOIN_METERS = 5.0
 private const val EXACT_METERS = 2.0
 private const val EARTH_RADIUS_METERS = 6_371_008.8
 
 private fun missingTransfer(index: Int?) = NavigationLeg(NavigationLegKind.TRANSFER, index, emptyList(), emptyList(), 0.0, 0.0)
+
+// The empty assignment marker distinguishes a recalculated join break from an OSRM transfer failure.
+private fun inferredJoinBreak() = missingTransfer(null).copy(assignedGeometry = emptyList())
+
+private fun NavigationLeg.isInferredJoinBreak(): Boolean =
+    kind == NavigationLegKind.TRANSFER && workIndex == null && geometry.isEmpty() && steps.isEmpty() &&
+        assignedGeometry?.isEmpty() == true
+
+private fun hasBrokenJoin(before: NavigationLeg, after: NavigationLeg): Boolean {
+    if (!before.isRouted || !after.isRouted) return false
+    val end = before.geometry.last()
+    val start = after.geometry.first()
+    return !end.isValid() || !start.isValid() || navigationDistance(end, start) > MAX_LEG_JOIN_METERS
+}
 
 private fun unmatched(points: List<NavigationPoint>, index: Int, raw: List<NavigationPoint>) =
     NavigationLeg(NavigationLegKind.UNMATCHED_WORK, index, points, emptyList(), 0.0, 0.0, assignedGeometry = raw)

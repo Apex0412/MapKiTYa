@@ -111,6 +111,73 @@ class OsrmNavigationPlannerTest {
     }
 
     @Test
+    fun disconnectedRoutedLegsStopGuidanceAndRetainTheirOriginalGeometry() {
+        val first = routedLeg(NavigationLegKind.WORK, 0, listOf(point(37.0), point(37.001)))
+        val nearby = routedLeg(NavigationLegKind.WORK, 1, listOf(point(37.00107), point(37.002)))
+        val separated = routedLeg(NavigationLegKind.WORK, 1, listOf(point(37.0014), point(37.002)))
+        assertTrue(navigationDistance(first.geometry.last(), nearby.geometry.first()) < 5.0)
+        assertTrue(NavigationPlan.fromLegs(listOf(first, nearby)).isComplete)
+
+        val plan = NavigationPlan.fromLegs(listOf(first, separated))
+        assertTrue(plan.hasDiscontinuousJoin)
+        assertFalse(plan.isComplete)
+        assertEquals(1, plan.missingTransfers)
+        assertEquals(NavigationLegKind.TRANSFER, plan.legs[1].kind)
+        assertTrue(plan.legs[1].geometry.isEmpty())
+        assertTrue(plan.legs[1].steps.isEmpty())
+        assertEquals(listOf(first.geometry, separated.geometry), plan.legs.filter { it.isRouted }.map { it.geometry })
+        assertEquals(plan.legs[0].endOffsetMeters, plan.legs[2].startOffsetMeters, 0.001)
+
+        val guidance = NavigationGuidance(plan)
+        guidance.update(first.geometry.last(), 3.0, 1_000)
+        val stopped = guidance.update(first.geometry.last(), 3.0, 2_000)
+        assertTrue(stopped.blockedByUnmatchedRoute)
+        assertNull(stopped.nextManeuverId)
+        assertFalse(stopped.arrived)
+    }
+
+    @Test
+    fun removesObsoleteApproachBreakAndKeepsExplicitlySelectedBreakInSuffix() {
+        val work = routedLeg(NavigationLegKind.WORK, 0, listOf(point(37.0014), point(37.002)))
+        val base = NavigationPlan.fromLegs(listOf(work))
+        val bad = routedLeg(NavigationLegKind.APPROACH, null, listOf(point(37.0), point(37.001)))
+        val fixed = routedLeg(NavigationLegKind.APPROACH, null, listOf(point(37.0), work.geometry.first()))
+        val withBreak = base.withApproach(bad)
+
+        assertTrue(withBreak.hasDiscontinuousJoin)
+        assertEquals(base, withBreak.withoutApproach())
+        assertTrue(withBreak.withApproach(fixed).isComplete)
+        assertEquals(withBreak, withBreak.remainingFromLeg(0))
+        val atBreak = withBreak.remainingFromLeg(1).withoutApproach()
+        assertFalse(atBreak.isComplete)
+        assertFalse(atBreak.legs.first().isRouted)
+        assertEquals(work.geometry, atBreak.legs.last().geometry)
+        assertEquals(base, withBreak.remainingFromLeg(2))
+    }
+
+    @Test
+    fun recognizesAndRecreatesHiddenJoinBreakFromOldCachedRoute() = runBlocking {
+        val first = routedLeg(NavigationLegKind.WORK, 0, listOf(point(37.0), point(37.001)))
+        val second = routedLeg(NavigationLegKind.WORK, 1, listOf(point(37.0014), point(37.002)))
+        val work = listOf(first.geometry, second.geometry)
+        val cached = gson.toJsonTree(NavigationPlan.fromLegs(emptyList())).asJsonObject.apply {
+            add("legs", gson.toJsonTree(listOf(first, second)))
+        }
+        val old = gson.fromJson(cached, NavigationPlan::class.java)
+        assertTrue(old.hasDiscontinuousJoin)
+        assertFalse(old.isComplete)
+        assertEquals(1, old.missingTransfers)
+
+        val returning = fixture { _, shape -> answer(shape) }.planWork(work, returning = true, outbound = old)
+        assertTrue(returning.hasDiscontinuousJoin)
+        assertFalse(returning.isComplete)
+        assertEquals(1, returning.missingTransfers)
+        assertEquals(listOf(second.geometry.asReversed(), first.geometry.asReversed()),
+            returning.legs.filter { it.isRouted }.map { it.geometry })
+        assertFalse(returning.legs[1].isRouted)
+    }
+
+    @Test
     fun stopsRetryingIfTheRouterIsOfflineAndKeepsEveryAssignedLine() = runBlocking {
         var requests = 0
         val work = listOf(listOf(point(37.0), point(37.0006)), listOf(point(37.0012), point(37.0018)))
@@ -169,4 +236,11 @@ class OsrmNavigationPlannerTest {
     private fun point(longitude: Double) = NavigationPoint(55.0, longitude)
 
     private fun wire(point: NavigationPoint) = listOf(point.longitude, point.latitude)
+
+    private fun routedLeg(kind: NavigationLegKind, workIndex: Int?, geometry: List<NavigationPoint>): NavigationLeg {
+        val meters = geometry.zipWithNext(::navigationDistance).sum()
+        val step = NavigationStep("Рабочая дорога", "turn", "right", geometry.first(), geometry, meters, meters / 8)
+        return NavigationLeg(kind, workIndex, geometry, listOf(step), meters, meters / 8,
+            assignedGeometry = geometry.takeIf { kind == NavigationLegKind.WORK })
+    }
 }

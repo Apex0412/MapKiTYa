@@ -11,12 +11,14 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
@@ -241,7 +243,7 @@ class MainActivity : AppCompatActivity() {
         renderedTaskPanel = state
         binding.workerTaskPanelContent.isVisible = !collapsed
         val panel = binding.workerTaskPanel
-        panel.setPaddingRelative(panel.paddingStart, panelDp(if (hasTask) 0 else 10), panel.paddingEnd, panelDp(if (hasTask) 8 else 14))
+        panel.setPaddingRelative(panel.paddingStart, panelDp(if (hasTask) 0 else 10), panel.paddingEnd, panelDp(if (hasTask) 10 else 14))
 
         val handle = binding.workerTaskHandle
         handle.layoutParams = handle.layoutParams.apply { height = panelDp(if (collapsed) 44 else if (hasTask) 32 else 15) }
@@ -660,6 +662,7 @@ class MainActivity : AppCompatActivity() {
         val loading = source != null && loadingRoute == source
         val routeFailed = source != null && failedRoute == source
         val partialRoute = displayRoute?.isComplete == false
+        if (binding.workerHeader.isVisible != authenticated) applyHomeAppearance(authenticated)
         binding.workerHeader.isVisible = authenticated
         binding.workerEntry.isVisible = !authenticated
         binding.workerMapContainer.isVisible = authenticated
@@ -674,7 +677,9 @@ class MainActivity : AppCompatActivity() {
         binding.workerIdentity.text = executorName ?: getString(R.string.worker_role)
         binding.workerQueue.isVisible = authenticated
         binding.workerQueue.isEnabled = !busy
-        binding.workerQueue.text = if (activeCount > 0) getString(R.string.worker_jobs_count, activeCount) else getString(R.string.worker_jobs)
+        val jobsLabel = if (activeCount > 0) getString(R.string.worker_jobs_count, activeCount) else getString(R.string.worker_jobs)
+        binding.workerQueue.contentDescription = jobsLabel
+        binding.workerQueue.tooltipText = jobsLabel
         binding.workerProfileButton.isVisible = authenticated
         binding.workerProfileButton.isEnabled = !busy
         renderSignIn(authenticated)
@@ -689,17 +694,19 @@ class MainActivity : AppCompatActivity() {
                 else -> statusLabel(it.status)
             })
         }.orEmpty()
-        val amberBadge = selected?.status == "assigned" || selected?.routeLeg == "return"
-        binding.workerState.setTextColor(ContextCompat.getColor(this, if (amberBadge) R.color.worker_phase_amber_ink else R.color.worker_phase_ink))
+        val amberBadge = routeFailed || partialRoute
+        binding.workerState.setTextColor(ContextCompat.getColor(this, if (amberBadge) R.color.worker_phase_amber_ink else R.color.worker_home_teal))
         binding.workerState.backgroundTintList = ColorStateList.valueOf(
-            ContextCompat.getColor(this, if (amberBadge) R.color.worker_phase_amber else R.color.worker_phase_mint),
+            ContextCompat.getColor(this, if (amberBadge) R.color.worker_phase_amber else R.color.worker_home_teal_soft),
         )
-        binding.workerTitle.text = selected?.title ?: getString(when {
+        val title = selected?.title ?: getString(when {
             authenticated -> R.string.worker_no_jobs
             loginRole == WorkerRole.DISPATCHER -> R.string.worker_sign_in_dispatcher_title
             else -> R.string.worker_sign_in_title
         })
-        binding.workerTitle.textSize = if (selected != null) 20f else 27f
+        val titleChanged = binding.workerTitle.text != title
+        if (titleChanged) binding.workerTitle.text = title
+        binding.workerTitle.textSize = if (selected != null) 18f else 27f
         binding.workerTitle.maxLines = if (selected != null) 1 else 2
 
         val instructions = when {
@@ -709,11 +716,12 @@ class MainActivity : AppCompatActivity() {
             !legacySignIn -> getString(R.string.worker_sign_in_worker_help)
             else -> getString(R.string.worker_sign_in_help)
         }
-        binding.workerInstructions.text = instructions
+        val instructionsChanged = binding.workerInstructions.text != instructions
+        if (instructionsChanged) binding.workerInstructions.text = instructions
         binding.workerInstructions.textSize = if (selected != null) 13f else 15f
-        binding.workerInstructions.maxLines = if (selected != null) 2 else 3
+        binding.workerInstructions.maxLines = if (selected != null) 1 else 3
         binding.workerInstructions.isVisible = instructions.isNotBlank()
-        binding.workerReadMore.isVisible = false
+        if (selected == null || titleChanged || instructionsChanged) binding.workerReadMore.isVisible = false
         if (selected != null) {
             binding.workerInstructions.post {
                 binding.workerReadMore.isVisible = task == selected &&
@@ -732,10 +740,7 @@ class MainActivity : AppCompatActivity() {
         binding.workerRouteRetry.isEnabled = !busy
         binding.workerAction.isEnabled = !busy
         binding.workerAction.isVisible = !dispatcherOpen && (selected?.status != "completed" || busy)
-        val actionHeight = panelDp(if (selected != null) 48 else 58)
-        if (binding.workerAction.layoutParams.height != actionHeight) {
-            binding.workerAction.layoutParams = binding.workerAction.layoutParams.apply { height = actionHeight }
-        }
+        renderHomeActions(authenticated, source != null)
         binding.workerAction.setText(
             when {
                 busy -> R.string.worker_processing
@@ -752,9 +757,64 @@ class MainActivity : AppCompatActivity() {
         val visibleFeatures = listOfNotNull(approach?.feature) + currentRoute.ifEmpty { selected?.features.orEmpty() }
         val visibleLeg = if (currentRoute.isNotEmpty()) selected?.routeLeg else null
         binding.workerFitMap.isVisible = workMap?.render(visibleFeatures, visibleLeg) == true
-        binding.workerFitMap.setText(if (source != null) R.string.worker_fit_route else R.string.worker_fit_map)
-        binding.workerNavigation.isVisible = authenticated && source != null
+        val fitLabel = getString(if (source != null) R.string.worker_fit_route else R.string.worker_fit_map)
+        binding.workerFitMap.contentDescription = fitLabel
+        binding.workerFitMap.tooltipText = fitLabel
         progressControls.setTask(selected.takeIf { authenticated })
+    }
+
+    private fun applyHomeAppearance(authenticated: Boolean) {
+        val statusBar = ContextCompat.getColor(this, if (authenticated) R.color.worker_home_surface else R.color.worker_background)
+        val navigationBar = ContextCompat.getColor(this, if (authenticated) R.color.worker_home_surface else R.color.worker_sheet_surface)
+        window.statusBarColor = statusBar
+        window.navigationBarColor = navigationBar
+        WindowInsetsControllerCompat(window, binding.root).isAppearanceLightStatusBars = authenticated
+        binding.root.setBackgroundColor(ContextCompat.getColor(this, if (authenticated) R.color.worker_home_background else R.color.worker_background))
+        binding.workerMapSpace.setBackgroundColor(ContextCompat.getColor(this, if (authenticated) R.color.worker_home_background else R.color.worker_input))
+        binding.workerTaskPanel.setBackgroundResource(if (authenticated) R.drawable.worker_home_sheet else R.drawable.worker_sheet_background)
+        val sidePadding = panelDp(if (authenticated) 16 else 22)
+        val panel = binding.workerTaskPanel
+        panel.setPaddingRelative(sidePadding, panel.paddingTop, sidePadding, panel.paddingBottom)
+    }
+
+    private fun renderHomeActions(authenticated: Boolean, canNavigate: Boolean) {
+        val showNavigation = authenticated && canNavigate
+        binding.workerNavigation.isVisible = showNavigation
+        binding.workerNavigation.isEnabled = !busy
+        val stacked = showNavigation && resources.configuration.fontScale >= 1.3f
+        binding.workerActionRow.orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        listOf(binding.workerNavigation, binding.workerAction).forEach { button ->
+            val navigation = button === binding.workerNavigation
+            val minHeight = panelDp(if (authenticated) 48 else 58)
+            val height = if (stacked) LinearLayout.LayoutParams.WRAP_CONTENT else minHeight
+            val width = if (stacked) LinearLayout.LayoutParams.MATCH_PARENT else 0
+            val endMargin = if (navigation && !stacked) panelDp(8) else 0
+            val topMargin = if (!navigation && stacked) panelDp(6) else 0
+            val params = button.layoutParams as LinearLayout.LayoutParams
+            button.minimumHeight = minHeight
+            if (params.width != width || params.height != height || params.marginEnd != endMargin || params.topMargin != topMargin) {
+                button.layoutParams = params.apply {
+                    this.width = width
+                    this.height = height
+                    marginEnd = endMargin
+                    this.topMargin = topMargin
+                    weight = if (stacked) 0f else if (navigation) 1.1f else 1f
+                }
+            }
+        }
+        val action = binding.workerAction
+        action.backgroundTintList = when {
+            showNavigation -> ColorStateList.valueOf(ContextCompat.getColor(this, R.color.worker_home_blue_soft))
+            authenticated -> ContextCompat.getColorStateList(this, R.color.worker_home_primary_background)
+            else -> ColorStateList.valueOf(ContextCompat.getColor(this, R.color.worker_mint))
+        }
+        val actionColor = when {
+            showNavigation -> ColorStateList.valueOf(ContextCompat.getColor(this, R.color.worker_home_blue))
+            authenticated -> requireNotNull(ContextCompat.getColorStateList(this, R.color.worker_home_primary_foreground))
+            else -> ColorStateList.valueOf(ContextCompat.getColor(this, R.color.worker_mint_ink))
+        }
+        action.setTextColor(actionColor)
+        if (authenticated) action.icon = null else if (action.icon == null) action.setIconResource(R.drawable.ic_worker_forward)
     }
 
     private fun renderSignIn(authenticated: Boolean) {

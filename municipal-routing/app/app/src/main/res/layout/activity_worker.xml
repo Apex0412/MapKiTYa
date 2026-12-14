@@ -10,19 +10,20 @@
         android:id="@+id/workerHeader"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:background="@color/worker_home_surface"
         android:gravity="center_vertical"
-        android:minHeight="68dp"
-        android:paddingStart="18dp"
-        android:paddingEnd="16dp"
+        android:minHeight="56dp"
+        android:paddingStart="14dp"
+        android:paddingEnd="8dp"
         android:visibility="gone">
 
         <ImageView
-            android:layout_width="39dp"
-            android:layout_height="39dp"
-            android:layout_marginEnd="10dp"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginEnd="9dp"
             android:importantForAccessibility="no"
             android:scaleType="fitCenter"
-            android:src="@drawable/worker_route_mark" />
+            android:src="@drawable/worker_home_mark" />
 
         <LinearLayout
             android:layout_width="0dp"
@@ -35,8 +36,8 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
                 android:text="@string/worker_brand"
-                android:textColor="@color/worker_text"
-                android:textSize="21sp" />
+                android:textColor="@color/worker_home_ink"
+                android:textSize="19sp" />
 
             <TextView
                 android:id="@+id/workerIdentity"
@@ -45,25 +46,19 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="@string/worker_role"
-                android:textColor="@color/worker_muted"
-                android:textSize="12sp" />
+                android:textColor="@color/worker_home_secondary"
+                android:textSize="11sp" />
         </LinearLayout>
 
-        <com.google.android.material.button.MaterialButton
+        <ImageButton
             android:id="@+id/workerQueue"
-            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-            android:layout_width="wrap_content"
+            android:layout_width="48dp"
             android:layout_height="48dp"
-            android:text="@string/worker_jobs"
-            android:textAllCaps="false"
-            android:textColor="@color/worker_mint"
-            android:visibility="gone"
-            app:icon="@drawable/ic_worker_queue"
-            app:iconPadding="6dp"
-            app:iconSize="18dp"
-            app:iconTint="@color/worker_mint"
-            app:cornerRadius="14dp"
-            app:strokeColor="@color/worker_border" />
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/worker_jobs"
+            android:src="@drawable/worker_home_jobs"
+            android:tooltipText="@string/worker_jobs"
+            android:visibility="gone" />
 
         <ImageButton
             android:id="@+id/workerProfileButton"
@@ -71,12 +66,13 @@
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/worker_profile"
-            android:src="@drawable/ic_worker_profile"
+            android:src="@drawable/worker_home_profile"
             android:tooltipText="@string/worker_profile"
             android:visibility="gone" />
     </LinearLayout>
 
     <FrameLayout
+        android:id="@+id/workerMapSpace"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
@@ -88,22 +84,6 @@
             android:layout_height="match_parent"
             android:visibility="gone" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/workerNavigation"
-            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-            android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:layout_gravity="bottom|start"
-            android:layout_marginStart="12dp"
-            android:layout_marginBottom="28dp"
-            android:text="@string/road_nav_open"
-            android:textAllCaps="false"
-            android:textColor="@color/worker_mint_ink"
-            android:visibility="gone"
-            app:backgroundTint="@color/worker_mint"
-            app:cornerRadius="14dp"
-            app:strokeColor="@color/worker_mint" />
-
         <TextView
             android:id="@+id/workerMapMessage"
             android:layout_width="wrap_content"
@@ -112,7 +92,7 @@
             android:layout_margin="24dp"
             android:gravity="center"
             android:text="@string/worker_map_loading"
-            android:textColor="@color/worker_muted"
+            android:textColor="@color/worker_home_secondary"
             android:textSize="14sp"
             android:visibility="gone" />
 
@@ -124,40 +104,26 @@
             android:gravity="end"
             android:orientation="vertical">
 
-            <com.google.android.material.button.MaterialButton
+            <ImageButton
                 android:id="@+id/workerFitMap"
-                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                android:layout_width="wrap_content"
-                android:layout_height="48dp"
-                android:text="@string/worker_fit_map"
-                android:textAllCaps="false"
-                android:textColor="@color/worker_text"
-                android:visibility="gone"
-                app:backgroundTint="@color/worker_surface"
-                app:cornerRadius="14dp"
-                app:strokeColor="@color/worker_border" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/workerLocation"
-                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
+                android:layout_marginBottom="6dp"
+                android:background="@drawable/worker_home_map_control"
+                android:contentDescription="@string/worker_fit_map"
+                android:src="@drawable/worker_home_fit"
+                android:tooltipText="@string/worker_fit_map"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/workerLocation"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="@drawable/worker_home_map_control"
                 android:contentDescription="@string/worker_my_location"
-                android:gravity="center"
-                android:insetBottom="0dp"
-                android:insetTop="0dp"
-                android:minWidth="0dp"
-                android:padding="0dp"
+                android:src="@drawable/worker_home_location"
                 android:tooltipText="@string/worker_my_location"
-                android:visibility="gone"
-                app:backgroundTint="@color/worker_surface"
-                app:cornerRadius="14dp"
-                app:icon="@drawable/ic_worker_location"
-                app:iconGravity="textStart"
-                app:iconPadding="0dp"
-                app:iconSize="24dp"
-                app:iconTint="@color/worker_mint"
-                app:strokeColor="@color/worker_border" />
+                android:visibility="gone" />
         </LinearLayout>
 
         <TextView
@@ -167,15 +133,15 @@
             android:layout_gravity="top|start"
             android:layout_marginStart="12dp"
             android:layout_marginTop="12dp"
-            android:layout_marginEnd="137dp"
+            android:layout_marginEnd="72dp"
             android:accessibilityLiveRegion="polite"
-            android:background="@drawable/worker_location_notice_background"
+            android:background="@drawable/worker_home_location_notice"
             android:fontFamily="sans-serif-medium"
             android:paddingStart="11dp"
             android:paddingTop="7dp"
             android:paddingEnd="11dp"
             android:paddingBottom="7dp"
-            android:textColor="@color/worker_text"
+            android:textColor="@color/worker_home_ink"
             android:textSize="13sp"
             android:visibility="gone" />
 
@@ -302,17 +268,34 @@
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical">
 
-                    <TextView
-                        android:id="@+id/workerTitle"
+                    <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:ellipsize="end"
-                        android:fontFamily="sans-serif-medium"
-                        android:maxLines="2"
-                        android:text="@string/worker_sign_in_title"
-                        android:textColor="@color/worker_sheet_text"
-                        android:textSize="27sp" />
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/workerTitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:fontFamily="sans-serif-medium"
+                            android:maxLines="2"
+                            android:text="@string/worker_sign_in_title"
+                            android:textColor="@color/worker_home_ink"
+                            android:textSize="27sp" />
+
+                        <TextView
+                            android:id="@+id/workerInstructions"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:ellipsize="end"
+                            android:maxLines="3"
+                            android:text="@string/worker_sign_in_help"
+                            android:textColor="@color/worker_home_secondary"
+                            android:textSize="15sp" />
+                    </LinearLayout>
 
                     <TextView
                         android:id="@+id/workerState"
@@ -324,7 +307,7 @@
                         android:ellipsize="end"
                         android:fontFamily="sans-serif-medium"
                         android:maxLines="1"
-                        android:maxWidth="112dp"
+                        android:maxWidth="104dp"
                         android:paddingStart="8dp"
                         android:paddingTop="3dp"
                         android:paddingEnd="8dp"
@@ -332,28 +315,17 @@
                         android:textColor="@color/worker_phase_ink"
                         android:textSize="12sp"
                         android:visibility="gone" />
+
+                    <ImageButton
+                        android:id="@+id/workerReadMore"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/worker_read_more"
+                        android:src="@drawable/worker_home_more"
+                        android:tooltipText="@string/worker_read_more"
+                        android:visibility="gone" />
                 </LinearLayout>
-
-                <TextView
-                    android:id="@+id/workerInstructions"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:ellipsize="end"
-                    android:maxLines="3"
-                    android:text="@string/worker_sign_in_help"
-                    android:textColor="@color/worker_sheet_secondary"
-                    android:textSize="15sp" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/workerReadMore"
-                    style="@style/Widget.MaterialComponents.Button.TextButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="48dp"
-                    android:text="@string/worker_read_more"
-                    android:textAllCaps="false"
-                    android:textColor="@color/worker_phase_ink"
-                    android:visibility="gone" />
 
                 <EditText
                     android:id="@+id/workerUsername"
@@ -427,7 +399,7 @@
                         android:layout_marginEnd="7dp"
                         android:layout_weight="1"
                         android:accessibilityLiveRegion="polite"
-                        android:textColor="@color/worker_sheet_text"
+                        android:textColor="@color/worker_home_secondary"
                         android:textSize="13sp" />
 
                     <com.google.android.material.button.MaterialButton
@@ -437,7 +409,7 @@
                         android:layout_height="48dp"
                         android:text="@string/worker_approach_retry"
                         android:textAllCaps="false"
-                        android:textColor="@color/worker_phase_ink"
+                        android:textColor="@color/worker_home_blue"
                         android:textSize="13sp" />
                 </LinearLayout>
 
@@ -454,7 +426,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
-                        android:textColor="@color/worker_phase_ink"
+                        android:textColor="@color/worker_home_teal"
                         android:textSize="13sp" />
 
                     <com.google.android.material.progressindicator.LinearProgressIndicator
@@ -464,8 +436,8 @@
                         android:layout_marginTop="3dp"
                         android:importantForAccessibility="no"
                         android:max="100"
-                        app:indicatorColor="@color/worker_phase_ink"
-                        app:trackColor="@color/worker_phase_mint"
+                        app:indicatorColor="@color/worker_home_map_work"
+                        app:trackColor="@color/worker_home_teal_soft"
                         app:trackCornerRadius="2dp"
                         app:trackThickness="4dp" />
 
@@ -476,7 +448,7 @@
                         android:layout_height="48dp"
                         android:text="@string/worker_progress_precise_permission"
                         android:textAllCaps="false"
-                        android:textColor="@color/worker_phase_ink"
+                        android:textColor="@color/worker_home_blue"
                         android:visibility="gone" />
                 </LinearLayout>
 
@@ -497,25 +469,63 @@
                     android:layout_height="48dp"
                     android:text="@string/worker_route_retry"
                     android:textAllCaps="false"
-                    android:textColor="@color/worker_phase_ink"
+                    android:textColor="@color/worker_home_blue"
                     android:visibility="gone" />
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/workerAction"
+                <LinearLayout
+                    android:id="@+id/workerActionRow"
                     android:layout_width="match_parent"
-                    android:layout_height="58dp"
-                    android:layout_marginTop="6dp"
-                    android:fontFamily="sans-serif-medium"
-                    android:text="@string/worker_sign_in"
-                    android:textAllCaps="false"
-                    android:textColor="@color/worker_mint_ink"
-                    android:textSize="16sp"
-                    app:backgroundTint="@color/worker_mint"
-                    app:cornerRadius="17dp"
-                    app:icon="@drawable/ic_worker_forward"
-                    app:iconGravity="textEnd"
-                    app:iconPadding="8dp"
-                    app:iconTint="@color/worker_mint_ink" />
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center_vertical">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/workerNavigation"
+                        android:layout_width="0dp"
+                        android:layout_height="48dp"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1.1"
+                        android:fontFamily="sans-serif-medium"
+                        android:insetBottom="0dp"
+                        android:insetTop="0dp"
+                        android:minWidth="0dp"
+                        android:paddingStart="9dp"
+                        android:paddingEnd="9dp"
+                        android:text="@string/road_nav_open"
+                        android:textAllCaps="false"
+                        android:textColor="@color/worker_home_primary_foreground"
+                        android:textSize="15sp"
+                        android:visibility="gone"
+                        app:backgroundTint="@color/worker_home_primary_background"
+                        app:cornerRadius="13dp"
+                        app:icon="@drawable/worker_home_navigate"
+                        app:iconGravity="textStart"
+                        app:iconPadding="5dp"
+                        app:iconSize="21dp"
+                        app:iconTint="@color/worker_home_primary_foreground" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/workerAction"
+                        android:layout_width="0dp"
+                        android:layout_height="58dp"
+                        android:layout_weight="1"
+                        android:fontFamily="sans-serif-medium"
+                        android:insetBottom="0dp"
+                        android:insetTop="0dp"
+                        android:minWidth="0dp"
+                        android:paddingStart="9dp"
+                        android:paddingEnd="9dp"
+                        android:text="@string/worker_sign_in"
+                        android:textAllCaps="false"
+                        android:textColor="@color/worker_mint_ink"
+                        android:textSize="15sp"
+                        app:backgroundTint="@color/worker_mint"
+                        app:cornerRadius="13dp"
+                        app:icon="@drawable/ic_worker_forward"
+                        app:iconGravity="textEnd"
+                        app:iconPadding="7dp"
+                        app:iconTint="@color/worker_mint_ink" />
+                </LinearLayout>
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/workerLegacySignIn"

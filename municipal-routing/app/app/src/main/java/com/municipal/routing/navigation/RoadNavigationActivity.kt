@@ -15,13 +15,17 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
+import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.lifecycleScope
 import com.google.gson.Gson
 import com.municipal.routing.BuildConfig
@@ -35,7 +39,10 @@ import com.municipal.routing.worker.workerLines
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -56,6 +63,10 @@ class RoadNavigationActivity : AppCompatActivity() {
     private var work: List<List<NavigationPoint>> = emptyList()
     private var plan: NavigationPlan? = null
     private var guidance: NavigationGuidance? = null
+    private var roadEntry: RoadEntry? = null
+    private var retryRejoin = false
+    private var staleFix = false
+    private val clockFormat = DateTimeFormatter.ofPattern("HH:mm")
     private var routeJob: Job? = null
     private var taskJob: Job? = null
     private var sessionJob: Job? = null
@@ -90,7 +101,7 @@ class RoadNavigationActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         map = OsmNavigationMap(this)
         binding.navigationMap.addView(map)
-        map.setViewportPadding(151, 94)
+        configureMapControls()
         map.setOnFollowInterrupted { setFollowing(false) }
         map.setOnAttributionRequested {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.openstreetmap.org/copyright"))
@@ -104,6 +115,8 @@ class RoadNavigationActivity : AppCompatActivity() {
             if (following) map.follow() else map.overview()
         }
         binding.navigationSound.setOnClickListener { toggleVoice() }
+        voiceEnabled = getPreferences(MODE_PRIVATE).getBoolean("voice", true)
+        updateSoundIcon()
         prepareSpeech()
         if (BuildConfig.OSM_ROUTER_URL.isBlank()) {
             showStatus(R.string.road_nav_unconfigured)
@@ -112,12 +125,58 @@ class RoadNavigationActivity : AppCompatActivity() {
         }
     }
 
+    private fun configureMapControls() {
+        val density = resources.displayMetrics.density
+        val compact = resources.configuration.screenHeightDp < 470
+        val wide = resources.configuration.screenWidthDp > 540
+        if (wide) {
+            binding.navigationBanner.updateLayoutParams<FrameLayout.LayoutParams> { width = (320 * density).roundToInt() }
+            binding.navigationPanel.updateLayoutParams<FrameLayout.LayoutParams> {
+                width = (370 * density).roundToInt()
+                gravity = Gravity.BOTTOM or if (compact) Gravity.START else Gravity.CENTER_HORIZONTAL
+            }
+        }
+        if (compact) {
+            binding.navigationZoom.isVisible = false
+            binding.navigationCamera.updateLayoutParams<android.widget.LinearLayout.LayoutParams> {
+                topMargin = (10 * density).roundToInt()
+            }
+            binding.navigationControls.updateLayoutParams<FrameLayout.LayoutParams> {
+                gravity = Gravity.BOTTOM or Gravity.END
+                bottomMargin = (45 * density).roundToInt()
+            }
+        }
+        val onLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val top = (binding.navigationBanner.height / density).roundToInt() + 16
+            val bottom = (binding.navigationPanel.height / density).roundToInt() + 16
+            map.setViewportPadding(if (compact && wide) 24 else top, bottom)
+        }
+        binding.navigationBanner.addOnLayoutChangeListener(onLayout)
+        binding.navigationPanel.addOnLayoutChangeListener(onLayout)
+        binding.navigationZoomIn.setOnClickListener { map.zoomBy(1) }
+        binding.navigationZoomOut.setOnClickListener { map.zoomBy(-1) }
+    }
+
     override fun onResume() {
         super.onResume()
         foreground = true
         coverage.onResume()
         if (BuildConfig.OSM_ROUTER_URL.isNotBlank()) startLocation()
         sessionJob = lifecycleScope.launch {
+            launch {
+                while (isActive) {
+                    delay(2_000)
+                    if (plan != null && !staleFix && currentPosition() == null && routeJob?.isActive != true &&
+                        !binding.navigationRetry.isVisible && hasPreciseAccess() && subscribed
+                    ) {
+                        staleFix = true
+                        map.clearLocation()
+                        tts?.stop()
+                        binding.navigationSpeed.setText(R.string.road_nav_speed_unknown)
+                        showStatus(R.string.road_nav_no_gps)
+                    }
+                }
+            }
             while (isActive) {
                 delay(12_000)
                 val current = task ?: continue
@@ -148,6 +207,8 @@ class RoadNavigationActivity : AppCompatActivity() {
         sessionJob?.cancel()
         sessionJob = null
         lastFix = null
+        map.clearLocation()
+        staleFix = false
         tts?.stop()
         super.onPause()
     }
@@ -232,20 +293,51 @@ class RoadNavigationActivity : AppCompatActivity() {
             (lastFix?.elapsedRealtimeNanos ?: 0L) >= fix.elapsedRealtimeNanos
         ) return
         lastFix = fix
-        map.showLocation(pos.toMapPoint(), fix.bearing.takeIf { fix.hasBearing() && fix.speed > 1.5f })
-        val active = guidance
-        if (active == null) {
-            if (!waitingForRetry) buildInitial(pos)
+        staleFix = false
+        binding.navigationSpeed.text = if (fix.hasSpeed() && fix.speed.isFinite() && fix.speed >= 0f) {
+            (if (fix.speed < 0.7f) 0 else (fix.speed * 3.6f).roundToInt()).toString()
+        } else getString(R.string.road_nav_speed_unknown)
+        if (guidance == null) {
+            map.showLocation(pos.toMapPoint(), fix.drivingBearing())
+            if (!waitingForRetry) buildInitial()
             return
         }
-        if (routeJob?.isActive == true) return
-        val state = active.update(pos, fix.accuracy.toDouble(), fixTime)
-        renderGuidance(state)
-        speakGuidance(state)
-        if (state.offRoute && !state.blockedByUnmatchedRoute && elapsed >= rerouteAfter) rejoin(pos, state.legIndex)
+        if (routeJob?.isActive == true) {
+            if (guidance?.state?.offRoute == true) map.showLocation(pos.toMapPoint(), fix.drivingBearing())
+            return
+        }
+        guide(fix)
     }
 
-    private fun buildInitial(position: NavigationPoint) {
+    private fun Location.drivingBearing(): Float? = bearing.takeIf { hasBearing() && speed > 1.5f }
+
+    private fun guide(fix: Location) {
+        val active = guidance ?: return
+        val current = plan ?: return
+        val pos = NavigationPoint(fix.latitude, fix.longitude)
+        val entry = roadEntry?.preview(pos)
+        if (entry != null) {
+            // A stationary departure marker previews the road. No advance or voice prompt until entry.
+            map.showLocation((entry.point ?: pos).toMapPoint(), entry.bearing ?: fix.drivingBearing())
+            renderGuidance(active.state, entry.meters)
+            return
+        }
+        val state = active.update(pos, fix.accuracy.toDouble(), fix.elapsedRealtimeNanos / 1_000_000)
+        val leg = current.legs.getOrNull(state.legIndex)
+        if (leg != null) {
+            map.setProgress(state.legIndex, if (state.arrived) 1.0 else leg.traveledFraction(state.confirmedDistanceMeters))
+        }
+        val target = state.displayPoint ?: pos
+        map.showLocation(target.toMapPoint(), state.displayBearing?.toFloat() ?: fix.drivingBearing())
+        if (!state.offRoute) retryRejoin = false
+        if (!retryRejoin) renderGuidance(state)
+        if (state.displayPoint != null || state.arrived) speakGuidance(state) else tts?.stop()
+        if (state.offRoute && !state.blockedByUnmatchedRoute && SystemClock.elapsedRealtime() >= rerouteAfter) {
+            rejoin(state.legIndex)
+        }
+    }
+
+    private fun buildInitial() {
         val selected = task ?: return
         if (routeJob?.isActive == true) return
         waitingForRetry = false
@@ -257,9 +349,7 @@ class RoadNavigationActivity : AppCompatActivity() {
                     ?: planner.planWork(work).also { if (it.isComplete) withContext(Dispatchers.IO) { cache.save(it) } }
                 val returning = selected.routeLeg == "return"
                 val workPlan = if (returning) planner.planWork(work, returning = true, outbound = outbound) else outbound
-                val start = workPlan.start ?: throw IOException("No work geometry")
-                val approach = if (returning) null else planner.approach(position, start)
-                setPlan(workPlan.withApproach(approach))
+                connect(workPlan, workPlan.start ?: throw IOException("No work geometry"))
             } catch (_: IOException) {
                 retryInitial()
             } catch (_: IllegalArgumentException) {
@@ -272,101 +362,147 @@ class RoadNavigationActivity : AppCompatActivity() {
         waitingForRetry = true
         showStatus(R.string.road_nav_no_route, R.string.road_nav_retry) {
             waitingForRetry = false
-            currentPosition()?.let(::buildInitial) ?: showStatus(R.string.road_nav_waiting)
+            if (currentPosition() != null) buildInitial() else showStatus(R.string.road_nav_waiting)
         }
     }
 
-    private fun rejoin(position: NavigationPoint, legIndex: Int) {
+    private suspend fun connect(remaining: NavigationPlan, destination: NavigationPoint) {
+        // Work routing can take several seconds. Sample again before requesting the actual approach.
+        repeat(2) {
+            val origin = currentPosition() ?: return showStatus(R.string.road_nav_waiting)
+            val approach = planner.approach(origin, destination)
+            val latest = currentPosition() ?: return showStatus(R.string.road_nav_waiting)
+            if (navigationDistance(origin, latest) <= 24.0) {
+                setPlan(remaining.withApproach(approach), origin)
+                return
+            }
+        }
+        throw IOException("Position changed during routing")
+    }
+
+    private fun rejoin(legIndex: Int) {
         val current = plan ?: return
         val remaining = current.remainingFromLeg(legIndex.coerceAtLeast(0)).withoutApproach()
         val next = remaining.legs.firstOrNull() ?: return
         if (!next.isRouted) return
         val destination = next.geometry.firstOrNull() ?: return
         rerouteAfter = SystemClock.elapsedRealtime() + 20_000L
+        retryRejoin = false
         showStatus(R.string.road_nav_rerouting)
         routeJob = lifecycleScope.launch {
             try {
-                setPlan(remaining.withApproach(planner.approach(position, destination)))
+                connect(remaining, destination)
             } catch (_: IOException) {
+                retryRejoin = true
                 showStatus(R.string.road_nav_no_route, R.string.road_nav_retry) {
-                    currentPosition()?.let { rejoin(it, legIndex) }
+                    rejoin(legIndex)
                 }
             }
         }
     }
 
-    private fun setPlan(next: NavigationPlan) {
+    private fun setPlan(next: NavigationPlan, origin: NavigationPoint) {
         plan = next
         guidance = NavigationGuidance(next)
+        roadEntry = RoadEntry(next, origin)
+        retryRejoin = false
         announcedId = null
         announcedStage = 0
         announcedArrival = false
-        val approach = next.legs.firstOrNull { it.kind == NavigationLegKind.APPROACH }?.geometry.orEmpty()
-        val workLines = next.legs.filter { it.kind == NavigationLegKind.WORK || it.kind == NavigationLegKind.UNMATCHED_WORK }
-            .map { it.geometry.map(NavigationPoint::toMapPoint) }
-        val transfers = next.legs.filter { it.kind == NavigationLegKind.TRANSFER && it.isRouted }
-            .map { it.geometry.map(NavigationPoint::toMapPoint) }
-        map.setRoute(approach.map(NavigationPoint::toMapPoint), workLines, transfers)
-        map.follow()
-        setFollowing(true)
+        map.setPlan(next)
+        if (following) map.follow() else map.overview()
         binding.navigationRetry.isVisible = false
-        if (next.legs.none { it.isRouted }) {
-            showStatus(R.string.road_nav_partial, R.string.road_nav_retry) {
-                currentPosition()?.let(::buildInitial)
-            }
-        } else {
-            lastFix?.let {
-                guidance?.update(NavigationPoint(it.latitude, it.longitude), it.accuracy.toDouble(),
-                    it.elapsedRealtimeNanos / 1_000_000)?.let(::renderGuidance)
-            }
-        }
+        lastFix?.let(::guide)
     }
 
-    private fun renderGuidance(state: NavigationGuidanceState) {
-        val currentPlan = plan ?: return
+    private fun renderGuidance(state: NavigationGuidanceState, entryMeters: Double? = null) {
+        val current = plan ?: return
         if (state.blockedByUnmatchedRoute) {
-            showStatus(R.string.road_nav_partial, R.string.road_nav_retry) {
-                currentPosition()?.let(::buildInitial)
-            }
+            showStatus(R.string.road_nav_partial, R.string.road_nav_retry, ::buildInitial)
             return
         }
-        binding.navigationRetry.isVisible = false
-        binding.navigationInstruction.text = if (state.arrived) getString(R.string.road_nav_arrived) else state.instruction
-        binding.navigationDistance.isVisible = !state.arrived && state.distanceToManeuverMeters != null
-        binding.navigationDistance.text = state.distanceToManeuverMeters?.let(::formatDistance).orEmpty()
+        if (state.offRoute) {
+            showStatus(R.string.road_nav_rerouting)
+            return
+        }
+        if (entryMeters == null && state.displayPoint == null && !state.arrived) {
+            showStatus(R.string.road_nav_align)
+            return
+        }
+        val leg = current.legs.getOrNull(state.legIndex)
         val maneuverKey = state.nextManeuverId?.split(':').orEmpty()
         val maneuverLeg = maneuverKey.firstOrNull()?.toIntOrNull() ?: state.legIndex
         val maneuverIndex = maneuverKey.lastOrNull()?.toIntOrNull() ?: -1
-        val maneuver = currentPlan.legs.getOrNull(maneuverLeg)?.steps?.getOrNull(maneuverIndex)
-        binding.navigationArrow.text = when {
-            state.arrived -> "✓"
-            maneuver?.maneuverModifier?.contains("left") == true -> "↰"
-            maneuver?.maneuverModifier?.contains("right") == true -> "↱"
-            maneuver?.maneuverModifier == "uturn" -> "↶"
-            else -> "↑"
+        val maneuver = current.legs.getOrNull(maneuverLeg)?.steps?.getOrNull(maneuverIndex)
+        val previewOnly = entryMeters != null && entryMeters > 45.0
+        val turn = maneuver?.maneuverModifier.orEmpty()
+        val arrow = when {
+            previewOnly -> R.drawable.road_nav_enter
+            state.arrived -> R.drawable.road_nav_check
+            maneuver?.maneuverType in setOf("roundabout", "rotary", "roundabout turn") -> R.drawable.road_nav_roundabout
+            turn == "uturn" -> R.drawable.road_nav_uturn
+            turn.startsWith("slight") -> R.drawable.road_nav_slight
+            turn.startsWith("sharp") -> R.drawable.road_nav_sharp
+            turn == "left" || turn == "right" -> R.drawable.road_nav_turn
+            maneuver == null && current.isComplete -> R.drawable.road_nav_finish
+            else -> R.drawable.road_nav_straight
         }
-        val stage = when (currentPlan.legs.getOrNull(state.legIndex)?.kind) {
-            NavigationLegKind.APPROACH -> R.string.road_nav_approach
-            NavigationLegKind.TRANSFER -> R.string.road_nav_transfer
-            else -> R.string.road_nav_work
+        val distance = when {
+            previewOnly -> entryMeters
+            state.arrived -> null
+            else -> state.distanceToManeuverMeters ?: state.remainingDistanceMeters
         }
-        val total = currentPlan.legs.lastOrNull()?.endOffsetMeters ?: 0.0
-        val scale = if (total > 0) (state.remainingDistanceMeters / total).coerceIn(0.0, 1.0) else 0.0
-        binding.navigationStats.isVisible = true
-        binding.navigationStats.text = getString(R.string.road_nav_remaining, getString(stage),
-            formatDistance(state.remainingDistanceMeters), getString(R.string.road_nav_minute,
-                kotlin.math.ceil(currentPlan.durationSeconds * scale / 60).roundToInt()))
+        val street = if (previewOnly) "" else maneuver?.roadText.orEmpty()
+        with(binding) {
+            navigationRetry.isVisible = false
+            navigationStage.isVisible = false
+            navigationArrow.scaleX = if (turn.endsWith("left") && arrow in setOf(R.drawable.road_nav_turn,
+                R.drawable.road_nav_slight, R.drawable.road_nav_sharp)) -1f else 1f
+            navigationArrow.setImageResource(arrow)
+            navigationDistance.isVisible = distance != null
+            navigationDistance.text = distance?.let(::formatDistance).orEmpty()
+            navigationInstruction.text = when {
+                previewOnly -> getString(R.string.road_nav_entry)
+                state.arrived -> getString(R.string.road_nav_arrived)
+                maneuver == null -> getString(if (current.isComplete) R.string.road_nav_finish else R.string.road_nav_until_gap)
+                else -> state.instruction.substringBefore(". Далее — ")
+            }
+            navigationRoad.isVisible = street.isNotBlank()
+            navigationRoad.text = street
+            navigationStats.isVisible = true
+            navigationStageLabel.isVisible = true
+            navigationStageLabel.text = when {
+                entryMeters != null -> getString(R.string.road_nav_departure, formatDistance(entryMeters))
+                state.arrived -> getString(R.string.road_nav_arrived)
+                leg?.kind == NavigationLegKind.APPROACH -> getString(R.string.road_nav_approach)
+                leg?.kind == NavigationLegKind.TRANSFER -> getString(R.string.road_nav_transfer)
+                current.returning -> getString(R.string.road_nav_return)
+                else -> getString(R.string.road_nav_short_work)
+            }
+            val seconds = if (state.arrived) 0.0 else current.secondsLeft(state.confirmedDistanceMeters)
+            navigationDuration.text = getString(R.string.road_nav_minute, ceil(seconds / 60.0).roundToInt())
+            navigationRemaining.text = formatDistance(state.remainingDistanceMeters)
+            navigationArrival.text = if (current.isComplete) {
+                LocalTime.now().plusSeconds(seconds.toLong()).format(clockFormat)
+            } else "—"
+        }
     }
 
     private fun showStatus(@StringRes message: Int, @StringRes action: Int? = null, run: (() -> Unit)? = null) {
-        binding.navigationInstruction.setText(message)
-        binding.navigationArrow.text = "↑"
-        binding.navigationDistance.isVisible = false
-        binding.navigationStats.isVisible = false
-        binding.navigationRetry.isVisible = action != null && run != null
-        if (action != null && run != null) {
-            binding.navigationRetry.setText(action)
-            binding.navigationRetry.setOnClickListener { run() }
+        with(binding) {
+            navigationInstruction.setText(message)
+            navigationArrow.scaleX = 1f
+            navigationArrow.setImageResource(if (action != null) R.drawable.road_nav_alert else R.drawable.road_nav_enter)
+            navigationDistance.isVisible = false
+            navigationRoad.isVisible = false
+            navigationStageLabel.isVisible = false
+            navigationStats.isVisible = false
+            navigationStage.isVisible = action == null
+            navigationRetry.isVisible = action != null && run != null
+            if (action != null && run != null) {
+                navigationRetry.setText(action)
+                navigationRetry.setOnClickListener { run() }
+            }
         }
     }
 
@@ -390,7 +526,13 @@ class RoadNavigationActivity : AppCompatActivity() {
         }
         voiceEnabled = !voiceEnabled
         if (!voiceEnabled) tts?.stop()
-        binding.navigationSound.setText(if (voiceEnabled) R.string.road_nav_mute else R.string.road_nav_unmute)
+        getPreferences(MODE_PRIVATE).edit().putBoolean("voice", voiceEnabled).apply()
+        updateSoundIcon()
+    }
+
+    private fun updateSoundIcon() {
+        binding.navigationSound.setImageResource(if (voiceEnabled) R.drawable.road_nav_volume else R.drawable.road_nav_mute)
+        binding.navigationSound.contentDescription = getString(if (voiceEnabled) R.string.road_nav_mute else R.string.road_nav_unmute)
     }
 
     private fun speakGuidance(state: NavigationGuidanceState) {
@@ -420,7 +562,9 @@ class RoadNavigationActivity : AppCompatActivity() {
 
     private fun setFollowing(value: Boolean) {
         following = value
-        binding.navigationCamera.setText(if (value) R.string.road_nav_overview else R.string.road_nav_follow)
+        binding.navigationCamera.contentDescription = getString(if (value) R.string.road_nav_overview else R.string.road_nav_follow)
+        binding.navigationCamera.setImageResource(if (value) R.drawable.road_nav_overview else R.drawable.road_nav_follow)
+        binding.navigationCamera.setColorFilter(if (value) 0xFF132D4A.toInt() else 0xFF145BEB.toInt())
     }
 
     private fun currentPosition(): NavigationPoint? = lastFix?.takeIf {

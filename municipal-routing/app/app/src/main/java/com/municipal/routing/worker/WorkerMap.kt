@@ -47,12 +47,13 @@ internal class WorkerMap(
     val view = MapView(context)
     private val map = view.mapWindow.map
     private val collection = map.mapObjects.addCollection()
-    private val accent = ContextCompat.getColor(context, R.color.worker_mint)
-    private val amber = ContextCompat.getColor(context, R.color.worker_new)
-    private val ink = ContextCompat.getColor(context, R.color.worker_mint_ink)
-    private val approachBlue = 0xFF7AB9FF.toInt()
-    private val transferGray = 0xFFC3CCDA.toInt()
-    private val assignmentTeal = 0xAA76B8AF.toInt()
+    private val workTeal = ContextCompat.getColor(context, R.color.worker_home_map_work)
+    private val unmatchedAmber = ContextCompat.getColor(context, R.color.worker_home_map_unmatched)
+    private val ink = ContextCompat.getColor(context, R.color.worker_home_ink)
+    private val lineOutline = ContextCompat.getColor(context, R.color.worker_home_surface)
+    private val approachBlue = ContextCompat.getColor(context, R.color.worker_home_map_approach)
+    private val transferGray = ContextCompat.getColor(context, R.color.worker_home_map_transfer)
+    private val assignmentBlue = ContextCompat.getColor(context, R.color.worker_home_map_assignment)
     private val listener = MapLoadedListener { onMapLoaded() }
     private val cameraListener = CameraListener { _, _, reason, _ ->
         if (reason == CameraUpdateReason.GESTURES) {
@@ -70,16 +71,18 @@ internal class WorkerMap(
     private var userLocation: UserLocationLayer? = null
     private val startMark by lazy {
         val image = BitmapFactory.decodeResource(context.resources, R.drawable.worker_start_pin)
-        marker(context.getString(R.string.worker_map_start), accent, image)
+        marker(context.getString(R.string.worker_map_start), ContextCompat.getColor(context, R.color.worker_home_teal_soft), image)
     }
-    private val finishMark by lazy { marker(context.getString(R.string.worker_map_finish), amber) }
+    private val finishMark by lazy {
+        marker(context.getString(R.string.worker_map_finish), ContextCompat.getColor(context, R.color.worker_home_blue_soft))
+    }
     private var visibleFeatures: List<JsonObject> = emptyList()
     private var visibleLeg: String? = null
     private var points: List<Point> = emptyList()
     private var allowAutomaticFit = true
 
     init {
-        map.isNightModeEnabled = true
+        map.isNightModeEnabled = false
         map.setMapLoadedListener(WeakReference(listener))
         map.addCameraListener(WeakReference(cameraListener))
         map.move(CameraPosition(Point(54.92, 37.42), 11f, 0f, 0f))
@@ -191,9 +194,9 @@ internal class WorkerMap(
         val color = when (kind) {
             SegmentKind.APPROACH -> approachBlue
             SegmentKind.TRANSFER -> transferGray
-            SegmentKind.WORK_UNMATCHED -> amber
-            SegmentKind.ASSIGNMENT -> assignmentTeal
-            SegmentKind.WORK -> if (leg == "return") amber else accent
+            SegmentKind.WORK_UNMATCHED -> unmatchedAmber
+            SegmentKind.ASSIGNMENT -> assignmentBlue
+            SegmentKind.WORK -> workTeal
         }
         collection.addPolyline(Polyline(line)).apply {
             setStrokeColor(color)
@@ -205,7 +208,7 @@ internal class WorkerMap(
                 SegmentKind.WORK -> 6f
             }
             outlineWidth = if (kind == SegmentKind.ASSIGNMENT) 0f else 2f
-            outlineColor = ink
+            outlineColor = lineOutline
             zIndex = if (kind == SegmentKind.ASSIGNMENT) 0f else if (kind == SegmentKind.WORK) 3f else 2f
             when (kind) {
                 SegmentKind.APPROACH -> {
@@ -230,7 +233,7 @@ internal class WorkerMap(
                     val dx = b.longitude - a.longitude
                     dx * dx + dy * dy
                 } ?: return@apply
-                addArrow(PolylinePosition(segment, 0.55), 17f, color).setOutlineColor(ink)
+                addArrow(PolylinePosition(segment, 0.55), 17f, color).setOutlineColor(lineOutline)
             }
         }
         return line
@@ -292,8 +295,8 @@ internal class WorkerMap(
         positions.addAll(outer)
         val holes = rings.drop(1).filter { it.size >= 4 }.map(::LinearRing)
         collection.addPolygon(Polygon(LinearRing(outer), holes)).apply {
-            strokeColor = if (kind == SegmentKind.ASSIGNMENT) assignmentTeal else accent
-            fillColor = (accent and 0x00FFFFFF) or (if (kind == SegmentKind.ASSIGNMENT) 0x25000000 else 0x38000000)
+            strokeColor = if (kind == SegmentKind.ASSIGNMENT) assignmentBlue else workTeal
+            fillColor = (workTeal and 0x00FFFFFF) or (if (kind == SegmentKind.ASSIGNMENT) 0x25000000 else 0x38000000)
             strokeWidth = 2f
             zIndex = 1f
         }

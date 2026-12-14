@@ -1,6 +1,8 @@
 package com.municipal.routing.navigation
 
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -16,6 +18,8 @@ internal data class NavigationGuidanceState(
     val offRoute: Boolean,
     val arrived: Boolean,
     val blockedByUnmatchedRoute: Boolean,
+    val displayPoint: NavigationPoint?,
+    val displayBearing: Double?,
 )
 
 /** Tracks one immutable plan using foreground GPS fixes in monotonic time order. */
@@ -41,6 +45,7 @@ internal class NavigationGuidance(plan: NavigationPlan) {
     private var offRoute = false
     private var arrived = false
     private var blocked = segments.isEmpty() && hasGap
+    private var display: Projection? = null
 
     val state: NavigationGuidanceState
         get() {
@@ -56,7 +61,7 @@ internal class NavigationGuidance(plan: NavigationPlan) {
             val activeLeg = segments.getOrNull(firstSegmentAfter(confirmed)) ?: segments.lastOrNull()
             return NavigationGuidanceState(
                 confirmedDistanceMeters = confirmed,
-                remainingDistanceMeters = (endOffset - confirmed).coerceAtLeast(0.0),
+                remainingDistanceMeters = if (arrived) 0.0 else (endOffset - confirmed).coerceAtLeast(0.0),
                 legIndex = activeLeg?.legIndex ?: -1,
                 nextManeuverId = next?.id,
                 distanceToManeuverMeters = next?.let { (it.step.startOffsetMeters - confirmed).coerceAtLeast(0.0) },
@@ -64,27 +69,37 @@ internal class NavigationGuidance(plan: NavigationPlan) {
                 offRoute = offRoute,
                 arrived = arrived,
                 blockedByUnmatchedRoute = blocked,
+                displayPoint = display?.let { segments[it.segmentIndex].pointAt(it.fraction) },
+                displayBearing = display?.let { segments[it.segmentIndex].bearing },
             )
         }
 
     fun update(point: NavigationPoint, accuracyMeters: Double?, elapsedRealtimeMillis: Long): NavigationGuidanceState {
-        if (arrived || blocked || segments.isEmpty() || !point.isValid()) return state
+        if (arrived || blocked || segments.isEmpty()) return state
         if (lastObservationTime?.let { elapsedRealtimeMillis <= it } == true) return state
         lastObservationTime = elapsedRealtimeMillis
+        if (!point.isValid() || accuracyMeters == null || accuracyMeters !in 0.0..MAX_ACCURACY_METERS) {
+            display = null
+            endpointHits = 0
+            misses = 0
+            return state
+        }
         val previousTime = lastFixTime
-        val accuracy = accuracyMeters ?: DEFAULT_ACCURACY_METERS
-        if (!accuracy.isFinite() || accuracy !in 0.0..MAX_ACCURACY_METERS) return state
-
+        val accuracy = accuracyMeters
         val elapsed = previousTime?.let { ((elapsedRealtimeMillis - it) / 1000.0).coerceIn(0.0, 5.0) }
         val previous = lastFix
         val movement = previous?.let { describeMotion(it, point, accuracy, elapsed ?: 0.0) }
-        val lookAhead = if (movement == null) INITIAL_LOOK_AHEAD_METERS
-        else min(max(24.0, 38.0 * (elapsed ?: 0.0) + 12.0), 22.0 + movement.distance * 1.5)
+        val lookAhead = if (movement == null) {
+            min(INITIAL_LOOK_AHEAD_METERS, navigationDistance(segments.first().start, point) + 8.0)
+        } else {
+            min(max(24.0, 38.0 * (elapsed ?: 0.0) + 12.0), 22.0 + movement.distance * 1.5)
+        }
         lastFix = point
         lastFixTime = elapsedRealtimeMillis
 
         val projection = findProjection(point, accuracy, movement, lookAhead)
         if (projection == null || projection.lateralMeters > max(24.0, accuracy * 1.35)) {
+            display = null
             endpointHits = 0
             misses += 1
             if (misses >= 3) offRoute = true
@@ -92,20 +107,45 @@ internal class NavigationGuidance(plan: NavigationPlan) {
         }
 
         misses = 0
+        val nearEntry = confirmed <= 4.0 && projection.offset <= 12.0 &&
+            navigationDistance(point, segments.first().start) <= ENTRY_SNAP_METERS
+        val snapRadius = if (nearEntry) ENTRY_SNAP_METERS else SNAP_METERS
+        if (projection.lateralMeters > snapRadius) {
+            display = null
+            endpointHits = 0
+            return state
+        }
+
         offRoute = false
-        confirmed = max(confirmed, projection.offset)
+        val stationaryBand = (accuracy * 0.45).coerceIn(1.5, 4.0)
+        val previousDisplay = display
+        if (previousDisplay == null || abs(previousDisplay.offset - projection.offset) > stationaryBand ||
+            navigationDistance(point, segments[previousDisplay.segmentIndex].pointAt(previousDisplay.fraction)) > snapRadius
+        ) {
+            display = projection
+        }
+        // The display can tolerate a wider corridor than progress or arrival.
+        // A smoothed marker and a loose entry snap never count as travel.
+        val progressRadius = (accuracy * 1.15 + 3.0).coerceIn(8.0, 14.0)
+        if (projection.lateralMeters > progressRadius) {
+            endpointHits = 0
+            return state
+        }
+        if (confirmed == 0.0 || projection.offset > confirmed + stationaryBand) {
+            confirmed = max(confirmed, projection.offset)
+        }
         while (nextIndex < maneuvers.size &&
             maneuvers[nextIndex].step.startOffsetMeters < confirmed - PASSED_MANEUVER_METERS
         ) {
             nextIndex += 1
         }
-        val nearEnd = endOffset - confirmed <= max(10.0, min(accuracy, 18.0)) &&
-            navigationDistance(point, segments.last().end) <= max(12.0, min(accuracy * 1.2, 22.0))
+        val nearEnd = endOffset - projection.offset <= (accuracy * 0.7).coerceIn(4.0, 8.0) &&
+            navigationDistance(point, segments.last().end) <= progressRadius
         endpointHits = if (nearEnd) endpointHits + 1 else 0
         if (endpointHits >= 2) {
-            confirmed = endOffset
             blocked = hasGap
             arrived = !hasGap
+            display = null
         }
         return state
     }
@@ -132,25 +172,34 @@ internal class NavigationGuidance(plan: NavigationPlan) {
         val candidates = mutableListOf<Projection>()
         var index = firstSegmentAfter(earliest)
         while (index < segments.size && segments[index].startOffset <= latest) {
-            val projection = segments[index].project(point, motion)
+            val projection = segments[index].project(index, point, motion)
             if (projection.offset in earliest..latest) candidates += projection
             index += 1
         }
         val nearest = candidates.minOfOrNull { it.lateralMeters } ?: return null
-        val ambiguity = (accuracy * 0.45).coerceIn(3.0, 10.0)
+        val ambiguity = (accuracy * 0.45).coerceIn(2.0, 6.0)
         val plausible = candidates.filter { it.lateralMeters <= nearest + ambiguity }
         val ordered = plausible.first()
-        // A crossing keeps its earlier plausible position. Use movement direction only
-        // when that position would rewind progress, such as after turning back on the same road.
-        if (ordered.offset >= confirmed - PASSED_MANEUVER_METERS) return ordered
+        // Keep the earlier plausible position at a crossing. The exception needs
+        // observed movement against the previous segment and a reachable reversal.
+        if (motion?.hasReliableDirection != true || (ordered.alignment ?: 0.0) >= -0.45 ||
+            ordered.offset >= confirmed - 2.0
+        ) return ordered
         return plausible.firstOrNull {
-            it.offset >= confirmed - PASSED_MANEUVER_METERS && (it.alignment ?: 0.0) > 0.45
+            it.offset > confirmed && it.offset - confirmed <= motion.distance + 4.0 &&
+                (it.alignment ?: 0.0) > 0.65
         } ?: ordered
     }
 
     private data class Maneuver(val id: String, val step: NavigationStep)
 
-    private data class Projection(val offset: Double, val lateralMeters: Double, val alignment: Double?)
+    private data class Projection(
+        val segmentIndex: Int,
+        val fraction: Double,
+        val offset: Double,
+        val lateralMeters: Double,
+        val alignment: Double?,
+    )
 
     private data class Motion(val vector: FlatPoint, val distance: Double, val hasReliableDirection: Boolean)
 
@@ -166,15 +215,23 @@ internal class NavigationGuidance(plan: NavigationPlan) {
         val startOffset: Double,
         val endOffset: Double,
     ) {
-        fun project(point: NavigationPoint, motion: Motion?): Projection {
-            val line = localVector(start, end)
-            val fix = localVector(start, point)
+        private val referenceLatitude = (start.latitude + end.latitude) / 2
+        private val line = localVector(start, end, referenceLatitude)
+        val bearing = (atan2(line.east, line.north) / DEGREES_TO_RADIANS + 360.0) % 360.0
+
+        fun pointAt(fraction: Double): NavigationPoint = NavigationPoint(
+            start.latitude + (end.latitude - start.latitude) * fraction,
+            normalizedLongitude(start.longitude + longitudeDelta(start.longitude, end.longitude) * fraction),
+        )
+
+        fun project(index: Int, point: NavigationPoint, motion: Motion?): Projection {
+            val fix = localVector(start, point, referenceLatitude)
             val fraction = (fix.dot(line) / line.dot(line)).coerceIn(0.0, 1.0)
             val distance = hypot(fix.east - line.east * fraction, fix.north - line.north * fraction)
             val alignment = if (motion?.hasReliableDirection == true) {
                 line.dot(motion.vector) / (line.length * motion.distance)
             } else null
-            return Projection(startOffset + (endOffset - startOffset) * fraction, distance, alignment)
+            return Projection(index, fraction, startOffset + (endOffset - startOffset) * fraction, distance, alignment)
         }
     }
 
@@ -184,8 +241,9 @@ internal class NavigationGuidance(plan: NavigationPlan) {
         const val INITIAL_LOOK_AHEAD_METERS = 90.0
         const val LOOK_BEHIND_METERS = 24.0
         const val PASSED_MANEUVER_METERS = 9.0
-        const val DEFAULT_ACCURACY_METERS = 15.0
-        const val MAX_ACCURACY_METERS = 65.0
+        const val MAX_ACCURACY_METERS = 30.0
+        const val SNAP_METERS = 20.0
+        const val ENTRY_SNAP_METERS = 24.0
         val silentManeuvers = setOf("depart", "arrive", "new name", "notification")
 
         fun routeSegments(legIndex: Int, leg: NavigationLeg): List<Segment> {
@@ -211,13 +269,18 @@ internal class NavigationGuidance(plan: NavigationPlan) {
             return Motion(vector, distance, plausibleDirection)
         }
 
-        fun longitudeDelta(start: NavigationPoint, end: NavigationPoint): Double =
-            ((end.longitude - start.longitude + 540.0) % 360.0 - 180.0) * DEGREES_TO_RADIANS
+        fun normalizedLongitude(degrees: Double): Double = (degrees + 540.0) % 360.0 - 180.0
 
-        fun localVector(start: NavigationPoint, end: NavigationPoint): FlatPoint {
-            val latitude = (start.latitude + end.latitude) / 2 * DEGREES_TO_RADIANS
+        fun longitudeDelta(start: Double, end: Double): Double = normalizedLongitude(end - start)
+
+        fun localVector(
+            start: NavigationPoint,
+            end: NavigationPoint,
+            referenceLatitude: Double = (start.latitude + end.latitude) / 2,
+        ): FlatPoint {
             return FlatPoint(
-                longitudeDelta(start, end) * cos(latitude) * EARTH_RADIUS_METERS,
+                longitudeDelta(start.longitude, end.longitude) * DEGREES_TO_RADIANS *
+                    cos(referenceLatitude * DEGREES_TO_RADIANS) * EARTH_RADIUS_METERS,
                 (end.latitude - start.latitude) * DEGREES_TO_RADIANS * EARTH_RADIUS_METERS,
             )
         }

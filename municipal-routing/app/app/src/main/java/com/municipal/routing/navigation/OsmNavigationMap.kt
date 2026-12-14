@@ -30,8 +30,10 @@ internal class OsmNavigationMap(context: Context) : FrameLayout(context) {
     private var disposed = false
     private var following = true
     private var route = JSONObject()
+    private var routeProgress: JSONArray? = null
     private var location: JSONObject? = null
     private var viewport = JSONArray().put(0).put(0)
+    private var pendingZoom = 0
     private var onFollowInterrupted: (() -> Unit)? = null
     private var onAttributionRequested: (() -> Unit)? = null
     private val reportMapGesture = Runnable {
@@ -75,9 +77,12 @@ internal class OsmNavigationMap(context: Context) : FrameLayout(context) {
                 if (url != MAP_URL || disposed) return
                 ready = true
                 call("setViewportPadding", viewport)
-                call("setRoute", route)
+                call("setPlan", route)
+                routeProgress?.let { call("setProgress", it) }
                 location?.let { call("showLocation", it) }
                 call(if (following) "follow" else "overview")
+                if (pendingZoom != 0) call("zoomBy", pendingZoom)
+                pendingZoom = 0
                 call("loadBasemap")
             }
         }
@@ -112,16 +117,25 @@ internal class OsmNavigationMap(context: Context) : FrameLayout(context) {
     private fun refused(): WebResourceResponse =
         WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
 
-    fun setRoute(
-        route: List<Coordinate>,
-        work: List<List<Coordinate>> = emptyList(),
-        transfers: List<List<Coordinate>> = emptyList(),
-    ) {
-        this.route = JSONObject()
-            .put("route", line(route))
-            .put("work", lines(work))
-            .put("transfers", lines(transfers))
-        call("setRoute", this.route)
+    fun setPlan(plan: NavigationPlan) {
+        routeProgress = null
+        route = JSONObject().put("legs", JSONArray().apply {
+            for (leg in plan.legs) {
+                addLeg(leg.kind.name, leg.isRouted, leg.geometry.map { Coordinate(it.latitude, it.longitude) })
+            }
+        })
+        call("setPlan", route)
+    }
+
+    fun setProgress(legIndex: Int, fraction: Double) {
+        if (!fraction.isFinite()) return
+        routeProgress = JSONArray().put(legIndex.coerceAtLeast(0)).put(fraction.coerceIn(0.0, 1.0))
+        call("setProgress", routeProgress)
+    }
+
+    fun zoomBy(delta: Int) {
+        if (ready) call("zoomBy", delta.coerceIn(-3, 3))
+        else pendingZoom = (pendingZoom + delta.coerceIn(-3, 3)).coerceIn(-3, 3)
     }
 
     fun showLocation(position: Coordinate, bearing: Float? = null) {
@@ -140,11 +154,13 @@ internal class OsmNavigationMap(context: Context) : FrameLayout(context) {
     }
 
     fun follow() {
+        removeCallbacks(reportMapGesture)
         following = true
         call("follow")
     }
 
     fun overview() {
+        removeCallbacks(reportMapGesture)
         following = false
         call("overview")
     }
@@ -169,6 +185,7 @@ internal class OsmNavigationMap(context: Context) : FrameLayout(context) {
         disposed = true
         ready = false
         route = JSONObject()
+        routeProgress = null
         location = null
         onFollowInterrupted = null
         onAttributionRequested = null
@@ -186,7 +203,7 @@ internal class OsmNavigationMap(context: Context) : FrameLayout(context) {
 
     private fun call(method: String, parameter: Any? = null) {
         if (ready && !disposed) {
-            // All arguments are JSON assembled exclusively from native coordinate and viewport values.
+            // All arguments are JSON assembled from typed navigation state.
             web.evaluateJavascript("window.RoadMapNavigation.$method(${parameter ?: ""})", null)
         }
     }
@@ -197,8 +214,9 @@ internal class OsmNavigationMap(context: Context) : FrameLayout(context) {
         return coordinates
     }
 
-    private fun lines(points: List<List<Coordinate>>): JSONArray =
-        JSONArray().apply { points.map(::line).filter { it.length() >= 2 }.forEach { put(it) } }
+    private fun JSONArray.addLeg(kind: String, routed: Boolean, points: List<Coordinate>) {
+        put(JSONObject().put("kind", kind).put("routed", routed).put("points", line(points)))
+    }
 
     private companion object {
         const val ASSET_HOST = "appassets.androidplatform.net"
