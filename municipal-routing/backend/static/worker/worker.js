@@ -1,6 +1,8 @@
 "use strict";
 
 const byId = (id) => document.getElementById(id);
+const usernamePattern = /^[a-z0-9][a-z0-9._-]{2,63}$/;
+const expiredSession = "Сеанс завершился. Войдите снова.";
 const statusLabels = {
   assigned: "Назначено",
   in_progress: "В работе",
@@ -22,13 +24,17 @@ const state = {
 let pendingSession;
 let pendingRefresh;
 let pendingLogout;
+let loginMode = "password";
+let profile;
+let profileRevision = 0;
 let map;
 let mapKey;
 
 class RequestError extends Error {
-  constructor(message, status) {
+  constructor(message, status, code) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -49,7 +55,7 @@ async function request(path, method = "GET", body) {
     const data = await response.json().catch(() => null);
     if (!response.ok || !data?.ok) {
       const message = typeof data?.error === "string" ? data.error : "Сервер не смог выполнить запрос.";
-      throw new RequestError(message, response.status);
+      throw new RequestError(message, response.status, data?.error_code);
     }
     return data;
   } catch (error) {
@@ -66,6 +72,49 @@ function setText(id, message) {
   item.hidden = !message;
 }
 
+function setPasswordVisibility(button, visible) {
+  byId(button.dataset.passwordToggle).type = visible ? "text" : "password";
+  button.querySelector(".toggle-label").textContent = visible ? "Скрыть" : "Показать";
+}
+
+function clearInput(id) {
+  const input = byId(id);
+  input.value = "";
+  const toggle = document.querySelector(`[data-password-toggle="${id}"]`);
+  if (toggle) setPasswordVisibility(toggle, false);
+}
+
+function fieldError(messageId, fieldId, message) {
+  setText(messageId, message);
+  byId(fieldId).setAttribute("aria-invalid", "true");
+  byId(fieldId).focus();
+}
+
+function clearErrors(formId, ...messages) {
+  for (const field of byId(formId).querySelectorAll("[aria-invalid]")) {
+    field.removeAttribute("aria-invalid");
+  }
+  for (const id of messages) setText(id, "");
+}
+
+function setLoginMode(mode, focus = false) {
+  loginMode = mode;
+  const codeMode = mode === "code";
+  byId("login-credentials").hidden = codeMode;
+  byId("login-username").disabled = codeMode;
+  byId("login-password").disabled = codeMode;
+  byId("login-code-field").hidden = !codeMode;
+  byId("code").disabled = !codeMode;
+  byId("login-switch").textContent = codeMode ? "Войти с логином и паролем" : "Войти по коду доступа";
+  byId("login-description").textContent = codeMode
+    ? "Введите код доступа, который вы получили от диспетчера."
+    : "Войдите, чтобы открыть свои задания.";
+  clearErrors("login-form", "login-error");
+  clearInput("login-password");
+  clearInput("code");
+  if (focus) byId(codeMode ? "code" : "login-username").focus();
+}
+
 function resetWorker() {
   state.session += 1;
   state.authenticated = false;
@@ -75,6 +124,7 @@ function resetWorker() {
   state.listPhase = "loading";
   state.updating = false;
   pendingRefresh = null;
+  closeProfile();
   closeMap();
   clearList();
   history.replaceState(null, "");
@@ -91,6 +141,8 @@ function showLogin(message = "") {
   byId("worker-view").hidden = true;
   byId("sign-out").hidden = true;
   byId("login-view").hidden = false;
+  byId("login-username").value = "";
+  setLoginMode("password");
   setText("login-error", message);
 }
 
@@ -140,26 +192,177 @@ async function restoreSession(keepLogin = false) {
 
 async function login(event) {
   event.preventDefault();
-  const code = byId("code").value.trim();
   const button = byId("login-submit");
   if (button.disabled) return;
-  if (!code) {
-    setText("login-error", "Введите код доступа.");
-    byId("code").focus();
-    return;
+  clearErrors("login-form", "login-error");
+  const codeMode = loginMode === "code";
+  let credentials;
+  if (codeMode) {
+    const code = byId("code").value.trim();
+    if (!code) return fieldError("login-error", "code", "Введите код доступа.");
+    credentials = { code };
+  } else {
+    const username = byId("login-username").value.trim().toLowerCase();
+    const password = byId("login-password").value;
+    if (!username) return fieldError("login-error", "login-username", "Введите логин.");
+    if (!password) return fieldError("login-error", "login-password", "Введите пароль.");
+    credentials = { username, password };
   }
   button.disabled = true;
   button.textContent = "Входим…";
-  setText("login-error", "");
+  byId("login-switch").disabled = true;
   try {
-    await request("/login", "POST", { code });
-    byId("code").value = "";
+    await request("/login", "POST", credentials);
+    clearInput("login-password");
+    clearInput("code");
     await restoreSession(true);
   } catch (error) {
-    setText("login-error", error.message);
+    if (error.status === 401) {
+      const field = codeMode ? "code" : "login-password";
+      fieldError("login-error", field, codeMode ? "Неверный код доступа." : "Неверный логин или пароль.");
+    } else {
+      setText("login-error", error.message);
+    }
   } finally {
     button.disabled = false;
     button.textContent = "Войти";
+    byId("login-switch").disabled = false;
+  }
+}
+
+function closeProfile() {
+  profileRevision += 1;
+  profile = null;
+  const dialog = byId("profile-dialog");
+  if (dialog.open) dialog.close();
+  setProfileBusy(false);
+  byId("profile-form").reset();
+  clearInput("profile-password");
+  clearInput("profile-current");
+}
+
+async function loadProfile() {
+  const revision = ++profileRevision;
+  byId("profile-form").hidden = true;
+  byId("profile-retry").hidden = true;
+  setText("profile-load-error", "");
+  setText("profile-loading", "Загружаем профиль…");
+  try {
+    const data = await request("/profile");
+    if (profileRevision !== revision) return;
+    renderProfile(data.profile);
+    byId("profile-form").hidden = false;
+  } catch (error) {
+    if (profileRevision !== revision) return;
+    if (error.status === 401 || error.status === 403) {
+      showLogin(expiredSession);
+      return;
+    }
+    setText("profile-load-error", error.message);
+    byId("profile-retry").hidden = false;
+  } finally {
+    if (profileRevision === revision) setText("profile-loading", "");
+  }
+}
+
+function renderProfile(updated) {
+  profile = updated;
+  byId("profile-name").value = updated.name;
+  byId("profile-username").value = updated.username ?? "";
+  const codeMode = updated.credential_mode === "code";
+  byId("profile-proof-label").textContent = codeMode ? "Текущий код доступа" : "Текущий пароль";
+  byId("profile-current").autocomplete = codeMode ? "one-time-code" : "current-password";
+  byId("profile-current-toggle-label").textContent = codeMode ? " текущий код доступа" : " текущий пароль";
+  clearInput("profile-password");
+  clearInput("profile-current");
+  clearErrors("profile-form", "profile-error", "profile-saved");
+  updateProfileProof();
+}
+
+function profileChanges() {
+  const name = byId("profile-name").value.trim();
+  const username = byId("profile-username").value.trim().toLowerCase();
+  const password = byId("profile-password").value;
+  return {
+    ...(name === profile.name ? {} : { name }),
+    ...(username === (profile.username ?? "") ? {} : { username }),
+    ...(password ? { password } : {}),
+  };
+}
+
+function updateProfileProof() {
+  const changes = profileChanges();
+  const requiresProof = "username" in changes || "password" in changes;
+  byId("profile-proof").hidden = !requiresProof;
+  byId("profile-current").required = requiresProof;
+  byId("profile-code-hint").hidden = !(changes.password && profile.credential_mode === "code");
+  if (!requiresProof) clearInput("profile-current");
+}
+
+function setProfileBusy(busy) {
+  byId("profile-save").disabled = busy;
+  byId("profile-save").textContent = busy ? "Сохраняем…" : "Сохранить";
+  byId("profile-close").disabled = busy;
+  const dialog = byId("profile-dialog");
+  for (const input of dialog.querySelectorAll("input")) input.readOnly = busy;
+  for (const button of dialog.querySelectorAll("[data-password-toggle]")) button.disabled = busy;
+}
+
+async function saveProfile(event) {
+  event.preventDefault();
+  if (!profile || byId("profile-save").disabled) return;
+  clearErrors("profile-form", "profile-error", "profile-saved");
+  const changes = profileChanges();
+  const username = changes.username ?? profile.username;
+  if (changes.name === "") {
+    return fieldError("profile-error", "profile-name", "Введите имя.");
+  }
+  if (changes.name && Array.from(changes.name).length > 100) {
+    return fieldError("profile-error", "profile-name", "Имя может содержать до 100 знаков.");
+  }
+  if (("username" in changes || changes.password) && !usernamePattern.test(username ?? "")) {
+    return fieldError("profile-error", "profile-username", "Введите логин по указанным правилам.");
+  }
+  if (changes.password) {
+    const length = Array.from(changes.password).length;
+    if (length < 8 || length > 128) {
+      return fieldError("profile-error", "profile-password", "Пароль должен содержать от 8 до 128 знаков.");
+    }
+  }
+  if (!Object.keys(changes).length) {
+    setText("profile-saved", "Изменений нет.");
+    return;
+  }
+  const codeMode = profile.credential_mode === "code";
+  if ("username" in changes || changes.password) {
+    const proof = byId("profile-current").value;
+    if (codeMode ? !proof.trim() : !proof) {
+      return fieldError("profile-error", "profile-current",
+        codeMode ? "Введите текущий код доступа." : "Введите текущий пароль.");
+    }
+    changes[codeMode ? "current_code" : "current_password"] = codeMode ? proof.trim() : proof;
+  }
+  const revision = profileRevision;
+  setProfileBusy(true);
+  try {
+    const data = await request("/profile", "PATCH", changes);
+    if (profileRevision !== revision) return;
+    renderProfile(data.profile);
+    setText("worker-name", profile.name);
+    setText("profile-saved", "Профиль сохранён.");
+  } catch (error) {
+    if (profileRevision !== revision) return;
+    if (error.code === "current_credential_incorrect") {
+      fieldError("profile-error", "profile-current", codeMode ? "Неверный код доступа." : "Неверный текущий пароль.");
+    } else if (error.status === 401 || error.status === 403) {
+      showLogin(expiredSession);
+    } else if (error.status === 409) {
+      fieldError("profile-error", "profile-username", "Этот логин уже занят.");
+    } else {
+      setText("profile-error", error.message);
+    }
+  } finally {
+    if (profileRevision === revision) setProfileBusy(false);
   }
 }
 
@@ -172,7 +375,7 @@ async function logout() {
   try {
     await pendingLogout;
     showLogin();
-    byId("code").focus();
+    byId("login-username").focus();
   } catch (error) {
     if (error.status === 401) showLogin();
     else setText("app-notice", error.message);
@@ -201,7 +404,7 @@ function refreshTasks() {
     } catch (error) {
       if (!appliesToCurrentList()) return;
       if (error.status === 401) {
-        showLogin("Сеанс завершился. Войдите снова.");
+        showLogin(expiredSession);
       } else {
         state.listPhase = "error";
         renderViews();
@@ -445,6 +648,30 @@ function drawMap(task) {
 
 byId("session-retry").addEventListener("click", () => restoreSession());
 byId("login-form").addEventListener("submit", login);
+byId("login-form").addEventListener("input", () => clearErrors("login-form", "login-error"));
+byId("login-switch").addEventListener("click", () => {
+  setLoginMode(loginMode === "code" ? "password" : "code", true);
+});
+for (const button of document.querySelectorAll("[data-password-toggle]")) {
+  const input = byId(button.dataset.passwordToggle);
+  button.addEventListener("click", () => setPasswordVisibility(button, input.type === "password"));
+}
+byId("profile-open").addEventListener("click", () => {
+  if (!state.authenticated || pendingLogout) return;
+  byId("profile-dialog").showModal();
+  loadProfile();
+});
+byId("profile-close").addEventListener("click", closeProfile);
+byId("profile-dialog").addEventListener("cancel", (event) => {
+  event.preventDefault();
+  if (!byId("profile-save").disabled) closeProfile();
+});
+byId("profile-retry").addEventListener("click", loadProfile);
+byId("profile-form").addEventListener("input", () => {
+  clearErrors("profile-form", "profile-error", "profile-saved");
+  updateProfileProof();
+});
+byId("profile-form").addEventListener("submit", saveProfile);
 byId("sign-out").addEventListener("click", logout);
 byId("list-retry").addEventListener("click", refreshTasks);
 byId("list-refresh").addEventListener("click", refreshTasks);

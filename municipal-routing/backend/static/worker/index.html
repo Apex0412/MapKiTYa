@@ -16,7 +16,10 @@
   <header class="topbar" id="worker-header" hidden>
     <div class="shell topbar-inner">
       <span class="brand"><span class="brand-mark" aria-hidden="true"></span>MapKiTYa</span>
-      <button type="button" class="sign-out" id="sign-out" hidden>Выйти</button>
+      <div class="account-actions">
+        <button type="button" class="account-button" id="profile-open" aria-haspopup="dialog">Профиль</button>
+        <button type="button" class="sign-out" id="sign-out" hidden>Выйти</button>
+      </div>
     </div>
   </header>
 
@@ -32,15 +35,33 @@
 
       <section class="welcome" id="login-view" aria-labelledby="login-title" hidden>
         <h1 id="login-title">Задания исполнителя</h1>
-        <p>Введите код, который вы получили от диспетчера.</p>
-        <form id="login-form">
-          <label for="code">Код доступа</label>
-          <input id="code" name="code" type="text" required maxlength="128"
-            autocomplete="one-time-code" autocapitalize="off" spellcheck="false"
-            aria-describedby="login-error">
+        <p id="login-description">Войдите, чтобы открыть свои задания.</p>
+        <form id="login-form" novalidate>
+          <div class="credentials" id="login-credentials">
+            <div class="form-field">
+              <label for="login-username">Логин</label>
+              <input id="login-username" name="username" type="text" required maxlength="64"
+                autocomplete="username" autocapitalize="off" spellcheck="false" aria-describedby="login-error">
+            </div>
+            <div class="form-field">
+              <label for="login-password">Пароль</label>
+              <div class="password-field">
+                <input id="login-password" name="password" type="password" required
+                  autocomplete="current-password" aria-describedby="login-error">
+                <button type="button" class="password-toggle" data-password-toggle="login-password"
+                  aria-controls="login-password"><span class="toggle-label">Показать</span><span class="visually-hidden"> пароль</span></button>
+              </div>
+            </div>
+          </div>
+          <div class="form-field" id="login-code-field" hidden>
+            <label for="code">Код доступа</label>
+            <input id="code" name="code" type="text" required maxlength="128" disabled
+              autocomplete="one-time-code" autocapitalize="none" spellcheck="false" aria-describedby="login-error">
+          </div>
           <p id="login-error" class="field-error" role="alert" hidden></p>
           <button class="button primary" id="login-submit" type="submit">Войти</button>
         </form>
+        <button class="login-switch" id="login-switch" type="button">Войти по коду доступа</button>
       </section>
     </div>
 
@@ -101,6 +122,50 @@
       </article>
     </section>
   </main>
+
+  <dialog class="profile-dialog" id="profile-dialog" aria-labelledby="profile-title">
+    <div class="profile-heading">
+      <h2 id="profile-title" tabindex="-1">Профиль</h2>
+      <button type="button" class="profile-close" id="profile-close" aria-label="Закрыть профиль">×</button>
+    </div>
+    <p class="profile-message" id="profile-loading" role="status">Загружаем профиль…</p>
+    <p class="profile-message field-error" id="profile-load-error" role="alert" hidden></p>
+    <button type="button" class="button secondary" id="profile-retry" hidden>Повторить</button>
+    <form class="profile-form" id="profile-form" novalidate hidden>
+      <div class="form-field">
+        <label for="profile-name">Имя</label>
+        <input id="profile-name" name="name" type="text" autocomplete="name" required aria-describedby="profile-error">
+      </div>
+      <div class="form-field">
+        <label for="profile-username">Логин</label>
+        <input id="profile-username" name="username" type="text" autocomplete="username"
+          autocapitalize="off" spellcheck="false" maxlength="64" aria-describedby="profile-username-hint profile-error">
+        <p class="field-hint" id="profile-username-hint">3–64 знака. Начните с латинской буквы или цифры. Также разрешены точка, дефис и подчёркивание.</p>
+      </div>
+      <div class="form-field">
+        <label for="profile-password">Новый пароль <span class="optional">по желанию</span></label>
+        <div class="password-field">
+          <input id="profile-password" name="password" type="password" autocomplete="new-password"
+            aria-describedby="profile-password-hint profile-error">
+          <button type="button" class="password-toggle" data-password-toggle="profile-password"
+            aria-controls="profile-password"><span class="toggle-label">Показать</span><span class="visually-hidden"> новый пароль</span></button>
+        </div>
+        <p class="field-hint" id="profile-password-hint">От 8 до 128 знаков.</p>
+      </div>
+      <div class="form-field credential-proof" id="profile-proof" hidden>
+        <label id="profile-proof-label" for="profile-current">Текущий пароль</label>
+        <div class="password-field">
+          <input id="profile-current" name="current" type="password" autocomplete="current-password" aria-describedby="profile-error">
+          <button type="button" class="password-toggle" data-password-toggle="profile-current"
+            aria-controls="profile-current"><span class="toggle-label">Показать</span><span id="profile-current-toggle-label" class="visually-hidden"> текущий пароль</span></button>
+        </div>
+        <p class="field-hint" id="profile-code-hint" hidden>После сохранения пароля прежний код больше не подойдёт для входа.</p>
+      </div>
+      <p class="field-error" id="profile-error" role="alert" hidden></p>
+      <p class="profile-saved" id="profile-saved" role="status" hidden></p>
+      <button class="button primary" id="profile-save" type="submit">Сохранить</button>
+    </form>
+  </dialog>
 
   <template id="task-template">
     <li>
