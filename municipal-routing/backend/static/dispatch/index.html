@@ -111,6 +111,7 @@
             <label for="instructions">Указания <span class="optional">необязательно</span></label>
             <textarea id="instructions" rows="3" maxlength="4000" placeholder="Что нужно выполнить"></textarea>
             <button class="primary" id="submit-task" type="submit" disabled>Выдать задание</button>
+            <button class="secondary" id="open-plan" type="button" disabled>Распределить автоматически</button>
             <p class="feedback" id="task-message" role="status"></p>
           </form>
         </div>
@@ -149,6 +150,21 @@
       <p><code class="entry-code" id="executor-code"></code></p>
       <button class="primary" id="done-executor" type="button">Готово</button>
     </div>
+  </dialog>
+
+  <dialog id="plan-dialog" aria-labelledby="plan-heading">
+    <div class="dialog-header">
+      <h2 id="plan-heading">Распределить участки</h2>
+      <button id="close-plan" class="icon-button" type="button" aria-label="Закрыть">×</button>
+    </div>
+    <fieldset class="plan-executor-list" id="plan-executors">
+      <legend>Исполнители</legend>
+      <div id="plan-executor-options"></div>
+    </fieldset>
+    <button class="secondary" id="preview-plan" type="button" disabled>Рассчитать распределение</button>
+    <p class="feedback" id="plan-message" role="status"></p>
+    <ul class="plan-results" id="plan-results" aria-label="Предварительное распределение"></ul>
+    <button class="primary" id="submit-plan" type="button" hidden>Назначить задания</button>
   </dialog>
 </body>
 </html>

@@ -21,6 +21,9 @@ const state = {
   inspectedTask: null,
   roadLoading: false,
   sessionGeneration: 0,
+  planRevision: 0,
+  plan: null,
+  savingPlan: false,
 };
 
 async function request(path, payload) {
@@ -179,6 +182,7 @@ function renderSelection() {
   byId("clear-selection").hidden = noSelection;
   byId("fit-selection").hidden = noSelection || state.view !== "compose";
   byId("submit-task").disabled = noSelection || byId("task-form").dataset.sending === "true";
+  byId("open-plan").disabled = noSelection || byId("task-form").dataset.sending === "true";
   updateRoadAccessibility();
 }
 
@@ -538,6 +542,132 @@ byId("executor-form").addEventListener("submit", async (event) => {
   }
 });
 
+function selectedPlanExecutors() {
+  return Array.from(byId("plan-executor-options").querySelectorAll("input:checked"), (input) => Number(input.value));
+}
+
+function clearPlan() {
+  state.planRevision++;
+  state.plan = null;
+  byId("plan-results").replaceChildren();
+  byId("submit-plan").hidden = true;
+  byId("preview-plan").disabled = selectedPlanExecutors().length === 0;
+  message(byId("plan-message"), "");
+}
+
+function currentJob() {
+  return {
+    title: byId("task-title").value.trim(),
+    instructions: byId("instructions").value.trim(),
+  };
+}
+
+byId("open-plan").addEventListener("click", () => {
+  if (state.points.length) {
+    message(byId("task-message"), "Завершите или отмените рисование текущего участка.", true);
+    return;
+  }
+  if (!currentJob().title) {
+    message(byId("task-message"), "Укажите название заданий.", true);
+    byId("task-title").focus();
+    return;
+  }
+  if (!state.executors.length) {
+    message(byId("task-message"), "Сначала добавьте исполнителя.", true);
+    byId("open-executor").focus();
+    return;
+  }
+  message(byId("task-message"), "");
+  const choices = byId("plan-executor-options");
+  choices.replaceChildren();
+  const preferred = byId("executor").value;
+  for (const executor of state.executors) {
+    const label = document.createElement("label");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.value = executor.id;
+    checkbox.checked = preferred ? String(executor.id) === preferred : state.executors.length === 1;
+    label.append(checkbox, document.createTextNode(executor.name));
+    choices.appendChild(label);
+  }
+  clearPlan();
+  byId("plan-dialog").showModal();
+  choices.querySelector("input")?.focus();
+});
+
+byId("plan-executors").addEventListener("change", clearPlan);
+byId("task-title").addEventListener("input", clearPlan);
+byId("instructions").addEventListener("input", clearPlan);
+byId("close-plan").addEventListener("click", () => byId("plan-dialog").close());
+byId("plan-dialog").addEventListener("cancel", (event) => {
+  if (state.savingPlan) event.preventDefault();
+});
+byId("plan-dialog").addEventListener("close", clearPlan);
+
+function showPlan(groups) {
+  const list = byId("plan-results");
+  for (const group of groups) {
+    const item = document.createElement("li");
+    const name = document.createElement("strong");
+    name.textContent = group.executor_name;
+    const details = document.createElement("span");
+    const length = Number(group.work_length_m);
+    const estimated = length > 0 ? ` · около ${new Intl.NumberFormat("ru-RU").format(Math.round(length))} м` : "";
+    details.textContent = `Участков: ${group.features.length}${estimated}`;
+    item.append(name, details);
+    list.appendChild(item);
+  }
+  byId("submit-plan").hidden = false;
+  message(byId("plan-message"), "Проверьте распределение перед выдачей.");
+}
+
+byId("preview-plan").addEventListener("click", async () => {
+  clearPlan();
+  const revision = state.planRevision;
+  const executorIds = selectedPlanExecutors();
+  const features = Array.from(state.selection.values(), (entry) => entry.feature);
+  const job = currentJob();
+  if (!executorIds.length || !features.length || !job.title) return;
+  byId("preview-plan").disabled = true;
+  message(byId("plan-message"), "Распределяем участки…");
+  try {
+    const { groups } = await request("/api/dispatch/auto-plan", { features, executor_ids: executorIds });
+    if (state.planRevision !== revision || !byId("plan-dialog").open) return;
+    const planned = (groups || []).filter((group) => group.features?.length);
+    if (!planned.length) {
+      message(byId("plan-message"), "Не удалось распределить выбранные участки.", true);
+      return;
+    }
+    state.plan = planned.map((group) => ({ ...job, executor_id: Number(group.executor_id), features: group.features }));
+    showPlan(planned);
+  } catch (error) {
+    if (state.planRevision === revision) message(byId("plan-message"), error.message, true);
+  } finally {
+    if (state.planRevision === revision) byId("preview-plan").disabled = !selectedPlanExecutors().length;
+  }
+});
+
+byId("submit-plan").addEventListener("click", async () => {
+  if (!state.plan?.length || state.savingPlan) return;
+  const jobs = state.plan;
+  state.savingPlan = true;
+  for (const id of ["plan-executors", "close-plan", "preview-plan", "submit-plan"]) byId(id).disabled = true;
+  message(byId("plan-message"), "Назначаем задания…");
+  try {
+    const { tasks } = await request("/api/dispatch/tasks/batch", { tasks: jobs });
+    byId("plan-dialog").close();
+    state.selection.clear();
+    byId("task-form").reset();
+    renderSelection();
+    message(byId("task-message"), `Заданий выдано: ${tasks?.length ?? jobs.length}.`);
+  } catch (error) {
+    message(byId("plan-message"), error.message, true);
+  } finally {
+    state.savingPlan = false;
+    for (const id of ["plan-executors", "close-plan", "preview-plan", "submit-plan"]) byId(id).disabled = false;
+  }
+});
+
 byId("task-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -555,6 +685,7 @@ byId("task-form").addEventListener("submit", async (event) => {
   const generation = state.sessionGeneration;
   form.dataset.sending = "true";
   byId("submit-task").disabled = true;
+  byId("open-plan").disabled = true;
   message(byId("task-message"), "Выдаём задание…");
   try {
     await request("/api/dispatch/tasks", {

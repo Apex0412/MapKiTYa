@@ -86,6 +86,7 @@ input::placeholder, textarea::placeholder { color: #667d76; }
 #task-form input, #task-form textarea, #task-form select, #executor-form input, #login-form input { margin-top: 5px; }
 .optional { color: var(--muted); font-size: 11px; font-weight: 500; margin-left: 4px; }
 .primary { width: 100%; background: var(--accent); color: #fff; border-color: var(--accent); margin-top: 13px; padding: 10px 13px; font-size: 14px; }
+.secondary { width: 100%; color: var(--accent); border-color: #b3cec1; margin-top: 7px; padding: 9px 11px; }
 .feedback { color: var(--muted); font-size: 12px; line-height: 1.45; margin-top: 7px; min-height: 18px; }
 .feedback[data-error="true"] { color: #9e2226; }
 .task-list { display: grid; gap: 7px; }
@@ -107,6 +108,14 @@ dialog::backdrop { background: #10292380; }
 .dialog-header h2 { font-size: 20px; letter-spacing: -.02em; }
 #executor-result p { font-size: 14px; line-height: 1.5; color: var(--muted); }
 .entry-code { display: inline-block; margin-top: 10px; border-radius: 8px; padding: 6px 11px; background: var(--pale); color: var(--accent-dark); font-size: 20px; font-weight: 750; user-select: all; }
+.plan-executor-list { border: 1px solid var(--border); border-radius: 8px; margin: 0; padding: 6px 10px 9px; }
+.plan-executor-list legend { padding: 0 4px; font-size: 13px; font-weight: 680; }
+#plan-executor-options { display: grid; gap: 1px; max-height: 140px; overflow-y: auto; }
+.plan-executor-list label { display: flex; align-items: center; gap: 7px; min-height: 28px; font-weight: 560; overflow-wrap: anywhere; }
+.plan-executor-list input { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--accent); }
+.plan-results { display: grid; gap: 5px; list-style: none; margin: 0; padding: 0; max-height: 200px; overflow-y: auto; }
+.plan-results li { display: grid; gap: 2px; border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; font-size: 13px; overflow-wrap: anywhere; }
+.plan-results span { color: var(--muted); font-size: 12px; }
 
 @media (max-width: 1000px) {
   .topbar-inner, .workspace { padding-right: 20px; padding-left: 20px; }
