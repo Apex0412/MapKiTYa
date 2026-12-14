@@ -1,47 +1,49 @@
 # MapKiTYa
 
-Локальная диспетчерская система для расчёта маршрутов спецтехники. В комплекте сервер Flask, Android-клиент и демонстрационные KML-файлы.
+MapKiTYa is a local dispatch system for planning routes for municipal service vehicles. It includes a Flask server, an Android client, and sample KML files.
 
-## Сервер
+## Server
 
-Для первого запуска используйте Python 3.11. Из каталога `municipal-routing` выполните:
+Use Python 3.11 for the initial setup. Run this command from the `municipal-routing` directory.
 
 ~~~sh
 python -m venv .venv
 ~~~
 
-В Windows активируйте окружение командой `.\.venv\Scripts\Activate.ps1` в PowerShell. В Linux и macOS выполните `source .venv/bin/activate`.
+On Windows, activate the environment in PowerShell with `.\.venv\Scripts\Activate.ps1`. On Linux or macOS, run `source .venv/bin/activate`. Then install the dependencies and start the server.
 
 ~~~sh
 python -m pip install -r backend/requirements.txt
 python backend/server.py
 ~~~
 
-Откройте [состояние API](http://127.0.0.1:5000/health), [демонстрационную зону](http://127.0.0.1:5000/zones) и [линии из KML](http://127.0.0.1:5000/roads). Для настройки роутера скопируйте `.env.example` в `.env` и измените нужные параметры. Стандартный адрес сервера — `127.0.0.1:5000`.
+The server listens on `127.0.0.1:5000` by default. Open the [API health check](http://127.0.0.1:5000/health), [sample zone](http://127.0.0.1:5000/zones), and [KML road lines](http://127.0.0.1:5000/roads). To configure the routing service, copy `.env.example` to `.env` and update the relevant settings.
 
-Сервер предназначен для локального запуска. Расчёты хранятся в общей памяти процесса, у API нет механизма разграничения пользователей. При тестировании с телефона укажите LAN-адрес компьютера в `FLASK_HOST` и настройках клиента. Используйте доверенную локальную сеть.
+The server is intended for local use. It stores calculations in shared process memory and has no per-user access controls. To test from a phone, use the computer's LAN address in `FLASK_HOST` and the client settings. Use a trusted local network.
 
-## Android-клиент
+## Android client
 
-1. Откройте каталог `app` в Android Studio с JDK 17 и Android SDK 34.
-2. Задайте `YANDEX_MAPKIT_KEY` в локальном файле `app/local.properties` либо как Gradle-свойство. Используйте ключ из кабинета Яндекс MapKit. Ключ встраивается в Android-приложение при сборке.
-3. Для эмулятора сохраните стандартный адрес `http://10.0.2.2:5000/`. Для другого адреса задайте `BACKEND_BASE_URL` там же. Для сборки с типом `release` используйте HTTPS.
-4. Запустите debug-сборку из Android Studio. Загрузите данные и последовательно сформируйте сетку, распределите зоны, укажите координаты базы в порядке широта, долгота и постройте маршруты.
+1. Open the `app` directory in Android Studio with JDK 17 and Android SDK 34.
+2. Set `YANDEX_MAPKIT_KEY` in the local `app/local.properties` file or as a Gradle property. Use a key from the Yandex MapKit developer dashboard. The build embeds the key in the Android app.
+3. Keep the default address `http://10.0.2.2:5000/` for the emulator. To use another address, set `BACKEND_BASE_URL` in the same place. Use HTTPS for `release` builds.
+4. Run the debug build from Android Studio. Load the data, create the grid, assign the zones, enter the base coordinates in latitude–longitude order, and build the routes.
 
-## Расчёт и экспорт
+## Route planning and export
 
-| Шаг | Запрос |
+| Step | Request |
 | --- | --- |
-| Проверить границу и линии | `GET /zones` и `GET /roads` |
-| Построить сетку | `POST /grid` с JSON `{"rows":8,"cols":8}` |
-| Распределить зоны | `POST /assign` с JSON `{"tractors":3}` |
-| Построить маршруты | `POST /routes/build_all` с JSON `{"base":[54.954,37.42],"router":"osrm","return_to_base":true}` |
-| Сохранить результаты | `GET /export/kml` и `GET /export/geojson` |
+| Check the boundary and road lines | `GET /zones` and `GET /roads` |
+| Create the grid | `POST /grid` with JSON `{"rows":8,"cols":8}` |
+| Assign the zones | `POST /assign` with JSON `{"tractors":3}` |
+| Build the routes | `POST /routes/build_all` with JSON `{"base":[54.954,37.42],"router":"osrm","return_to_base":true}` |
+| Save the results | `GET /export/kml` and `GET /export/geojson` |
 
-Результаты экспорта сохраняются на сервере в `backend/exports/`. Сессии хранятся в `backend/data/sessions/`. Замените `GEO.kml` и `RoadCity.kml` в `backend/data/` и перезапустите сервер, чтобы загрузить свой полигон и линии.
+The server saves exports in `backend/exports/` and sessions in `backend/data/sessions/`. To load your own polygon and road lines, replace `GEO.kml` and `RoadCity.kml` in `backend/data/` and restart the server.
 
-Демонстрационная граница и отрезки созданы специально для проверки импорта. Это синтетическая геометрия, её нельзя использовать как фактическую схему дорог. При включении внешнего роутера координаты передаются этому сервису. Для рабочих данных укажите подходящий экземпляр роутера.
+The sample boundary and line segments are synthetic geometry intended for import testing only. Use actual road data for route planning. If you enable an external routing service, it receives the coordinates you submit. Choose an appropriate routing instance for operational data.
 
-## Лицензия и внешние сервисы
+## License and external services
 
-Код, документация и демонстрационные данные MapKiTYa выпускаются под [MIT](../LICENSE). Включённый Gradle Wrapper распространяется на условиях [Apache 2.0](app/gradle/wrapper/LICENSE). Яндекс MapKit, карты и сервисы маршрутизации используются на условиях их поставщиков. См. [условия Яндекс Карт](https://yandex.ru/legal/maps_api/ru/), [политику демонстрационного сервиса OSRM](https://github.com/Project-OSRM/osrm-backend/wiki/Api-usage-policy) и [правила атрибуции OpenStreetMap](https://www.openstreetmap.org/copyright).
+MapKiTYa's code, documentation, and sample data are licensed under the [MIT License](../LICENSE). The bundled Gradle Wrapper is distributed under the [Apache License 2.0](app/gradle/wrapper/LICENSE).
+
+Yandex MapKit, maps, and routing services are subject to their providers' terms. See the [Yandex Maps terms](https://yandex.ru/legal/maps_api/ru/), the [OSRM demo server usage policy](https://github.com/Project-OSRM/osrm-backend/wiki/Api-usage-policy), and the [OpenStreetMap attribution requirements](https://www.openstreetmap.org/copyright).
