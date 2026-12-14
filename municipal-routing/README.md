@@ -49,11 +49,13 @@ Open the [worker portal](http://127.0.0.1:5000/worker/) using the server address
 1. Open the `app` directory in Android Studio with JDK 17 and Android SDK 35.
 2. Set `YANDEX_MAPKIT_KEY` in the local `app/local.properties` file or as a Gradle property. Use a valid Yandex MapKit key with driving route access enabled. The build embeds the key in the Android app.
 3. Keep the default address `http://10.0.2.2:5000/` for the emulator. To use another address, set `BACKEND_BASE_URL` in the same place. Use HTTPS for `release` builds.
-4. Run the debug build from Android Studio. Sign in with the worker access code and open an assignment. Allow precise location access while using the app to measure work coverage.
+4. Run the debug build from Android Studio. Sign in with the worker access code and open an assignment. Allow precise location access while using the app to build the approach and measure work coverage.
 
-Tap **Start work** to build the outbound driving route in the app with Yandex MapKit. For a round trip, tap **Start return leg** after finishing the outbound leg. The app reverses the outbound geometry locally, including connections between work sections. Tap **Complete work** after the last required leg. If route building fails, check the phone's internet connection and the MapKit key's driving route access, then retry from the app.
+Tap **Start work** to build the outbound driving route in the app with Yandex MapKit. MapKit routes through points along the assigned work lines and builds road connections between sections. When a fresh, precise location fix is available, a separate approach leads from that position to the first work section. Use the map's fit control to bring the route into view. Use **My location** to move the map to the phone's position.
 
-Keep the Android app visible during active work to record GPS coverage. The app counts travel along assigned work lines. It counts repeated coverage on the same leg once. For a round trip, the outbound and return legs are measured separately and each contributes half of the total percentage. The app processes GPS readings locally and syncs only the resulting work-coverage ranges to the server.
+For a round trip, tap **Start return leg** after finishing the outbound task route. The app reverses the task geometry locally, including the connections between work sections. The return ends at the first work section. Tap **Complete work** after the last required leg. If a road match fails, the app keeps the assigned lines visible and offers a retry. Check the phone's internet connection and the MapKit key's driving route access if route requests keep failing.
+
+Keep the Android app visible during active work to record GPS coverage. The app counts travel along assigned work lines. It counts repeated coverage on the same leg once. For a round trip, the outbound and return legs are measured separately and each contributes half of the total percentage. The app shares the phone's current position with the Yandex MapKit SDK to calculate the approach. For GPS progress, it syncs only the derived work-coverage ranges to the MapKiTYa server.
 
 The phone also needs a connection to the MapKiTYa server to receive assignments and sync status. Keep the portal or Android app open for live updates.
 
