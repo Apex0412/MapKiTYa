@@ -140,7 +140,9 @@ internal class OsrmNavigationPlanner(baseUrl: String, transport: OkHttpClient = 
         val canonical = runCatching {
             outbound?.withoutApproach()?.takeIf { plan ->
                 !plan.returning && plan.legs.filter { it.kind == NavigationLegKind.WORK || it.kind == NavigationLegKind.UNMATCHED_WORK }
-                    .map { it.assignedGeometry } == work
+                    .map { it.assignedGeometry } == work && plan.legs.all { leg ->
+                        leg.geometry.all { it.isValid() } && (leg.isRouted || leg.kind != NavigationLegKind.WORK)
+                    }
             }
         }.getOrNull() ?: buildOutbound(work, budget)
         return buildReturn(canonical, budget)
@@ -183,9 +185,10 @@ internal class OsrmNavigationPlanner(baseUrl: String, transport: OkHttpClient = 
                 leg.kind == NavigationLegKind.TRANSFER -> missingTransfer(index)
                 else -> {
                     val assigned = requireNotNull(leg.assignedGeometry)
-                    val start = expected.first()
-                    val rawView = if (navigationDistance(start, assigned.first()) < navigationDistance(start, assigned.last()))
-                        assigned else assigned.asReversed()
+                    val start = expected.firstOrNull()
+                    val rawView = if (start != null &&
+                        navigationDistance(start, assigned.first()) < navigationDistance(start, assigned.last())
+                    ) assigned else assigned.asReversed()
                     unmatched(rawView, requireNotNull(index), assigned)
                 }
             }
