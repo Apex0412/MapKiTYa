@@ -15,6 +15,7 @@
     <string name="worker_map_loading">Загружаем карту…</string>
     <string name="worker_map_unavailable">Карта недоступна</string>
     <string name="worker_fit_map">К участкам</string>
+    <string name="worker_fit_route">К маршруту</string>
     <string name="worker_my_location">Моё местоположение</string>
     <string name="worker_location_searching">Определяем местоположение…</string>
     <string name="worker_location_not_found">Пока не удалось определить местоположение.</string>
@@ -23,7 +24,7 @@
     <string name="worker_location_disabled">Включите геолокацию в настройках Android.</string>
     <string name="worker_location_allow">Разрешить</string>
     <string name="worker_location_settings">Открыть настройки</string>
-    <string name="worker_progress_percent">Выполнено %1$d%%</string>
+    <string name="worker_progress_percent">Рабочие участки: %1$d%%</string>
     <string name="worker_progress_precise_permission">Разрешить точную геопозицию</string>
     <string name="worker_start">Начать работу</string>
     <string name="worker_route_loading">Строим маршрут…</string>
@@ -32,7 +33,20 @@
     <string name="worker_route_back">Обратно</string>
     <string name="worker_route_start_return">Начать обратный путь</string>
     <string name="worker_route_failed">Не удалось построить маршрут. Можно повторить или продолжить работу с заданием.</string>
+    <string name="worker_route_partial">Маршрут построен частично</string>
+    <string name="worker_route_partial_help">Часть маршрута недоступна. На карте видны назначенные участки и построенные переезды.</string>
     <string name="worker_route_retry">Повторить построение</string>
+    <string name="worker_approach_locating">Определяем точку для подъезда к началу…</string>
+    <string name="worker_approach_permission">Для подъезда нужна точная геопозиция.</string>
+    <string name="worker_approach_disabled">Включите геолокацию для подъезда.</string>
+    <string name="worker_approach_building">Строим подъезд к началу работ…</string>
+    <string name="worker_approach_ready">Подъезд к началу — синий пунктир.</string>
+    <string name="worker_approach_at_start">Вы уже у начала работ.</string>
+    <string name="worker_approach_no_fix">Точная геопозиция пока недоступна.</string>
+    <string name="worker_approach_failed">Не удалось построить подъезд к началу.</string>
+    <string name="worker_approach_allow">Разрешить</string>
+    <string name="worker_approach_rebuild">Перестроить</string>
+    <string name="worker_approach_retry">Повторить</string>
     <string name="worker_map_start">Старт</string>
     <string name="worker_map_finish">Финиш</string>
     <string name="worker_complete">Завершить работу</string>

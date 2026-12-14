@@ -17,8 +17,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.municipal.routing.databinding.ActivityWorkerBinding
+import com.municipal.routing.worker.ApproachOrigin
 import com.municipal.routing.worker.NativeWorkerRoute
 import com.municipal.routing.worker.WorkerApi
 import com.municipal.routing.worker.WorkerApiException
@@ -27,6 +29,7 @@ import com.municipal.routing.worker.WorkerLocationControls
 import com.municipal.routing.worker.WorkerMap
 import com.municipal.routing.worker.WorkerProgressControls
 import com.municipal.routing.worker.WorkerRouteCache
+import com.municipal.routing.worker.WorkerRoutePoint
 import com.municipal.routing.worker.WorkerSession
 import com.municipal.routing.worker.WorkerTask
 import com.municipal.routing.worker.buildWorkerRoute
@@ -34,6 +37,7 @@ import com.municipal.routing.worker.hasWorkerLines
 import com.municipal.routing.worker.workerLines
 import com.yandex.mapkit.MapKitFactory
 import java.io.IOException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -66,6 +70,9 @@ class MainActivity : AppCompatActivity() {
     private var routeJob: Job? = null
     private var loadingRoute: RouteSource? = null
     private var failedRoute: RouteSource? = null
+    private var foreground = false
+    private var approach: TaskApproach? = null
+    private var approachRequest: Job? = null
 
     private val task: WorkerTask?
         get() = tasks.firstOrNull { it.id == selectedTaskId }
@@ -74,7 +81,11 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityWorkerBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        locationControls = WorkerLocationControls(this, binding.workerLocation, binding.workerLocationNotice) { workMap }
+        locationControls = WorkerLocationControls(
+            this, binding.workerLocation, binding.workerLocationNotice,
+            onPermissionChanged = ::onApproachPermissionChanged,
+            map = { workMap },
+        )
         progressControls = WorkerProgressControls(
             this, binding.workerProgress, binding.workerProgressLabel, binding.workerProgressBar,
             binding.workerProgressPermission, api, locationControls::requestPreciseForProgress,
@@ -89,6 +100,15 @@ class MainActivity : AppCompatActivity() {
         }
         binding.workerReadMore.setOnClickListener { showFullInstructions() }
         binding.workerRouteRetry.setOnClickListener { loadRoute(retry = true) }
+        binding.workerApproachAction.setOnClickListener {
+            when (approach?.phase) {
+                ApproachPhase.Permission, ApproachPhase.Disabled -> locationControls.requestLocationForApproach()
+                else -> {
+                    clearApproach()
+                    render()
+                }
+            }
+        }
         binding.workerCode.setOnEditorActionListener { _, action, _ ->
             if (action == EditorInfo.IME_ACTION_GO) {
                 handlePrimaryAction()
@@ -127,11 +147,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        foreground = true
         locationControls.onResume()
         progressControls.onResume()
+        onApproachPermissionChanged()
     }
 
     override fun onPause() {
+        foreground = false
+        if (approachRequest != null) clearApproach()
         progressControls.onPause()
         locationControls.onPause()
         super.onPause()
@@ -269,6 +293,7 @@ class MainActivity : AppCompatActivity() {
             selectedTaskId = null
             receivedTaskList = false
             route = null
+            clearApproach()
             cancelRouteLoad()
             failedRoute = null
         }
@@ -306,7 +331,9 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (loadingRoute != null && loadingRoute != source) cancelRouteLoad()
-        if (source == route?.source || source == loadingRoute || (!retry && source == failedRoute)) return
+        val existing = route?.takeIf { it.source == source }
+        if (existing != null && (!retry || existing.isComplete)) return
+        if (source == loadingRoute || (!retry && source == failedRoute)) return
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
 
         loadingRoute = source
@@ -317,11 +344,9 @@ class MainActivity : AppCompatActivity() {
                 val lines = workerLines(source.features) ?: throw IOException("Invalid work geometry")
                 val key = routeCache.key(source.worker, source.taskId, lines)
                 val cached = withContext(Dispatchers.IO) { routeCache.load(key, lines) }
-                val outbound = cached ?: buildWorkerRoute(lines) { start, finish ->
-                    if (!startedMap) throw IOException("MapKit is unavailable")
-                    drivingRouter.connect(start, finish)
-                }
-                if (cached == null) {
+                if (cached == null && !startedMap) throw IOException("MapKit is unavailable")
+                val outbound = cached ?: buildWorkerRoute(lines, drivingRouter::connect, drivingRouter::matchWork)
+                if (cached == null && outbound.isComplete) {
                     val saved = withContext(Dispatchers.IO) {
                         runCatching { routeCache.store(key, outbound) }.getOrDefault(false)
                     }
@@ -346,6 +371,97 @@ class MainActivity : AppCompatActivity() {
         routeJob = null
     }
 
+    private fun onApproachPermissionChanged() {
+        if (approach?.phase == ApproachPhase.Permission || approach?.phase == ApproachPhase.Disabled) clearApproach()
+        if (foreground && signedIn == true) render()
+    }
+
+    private fun clearApproach() {
+        val request = approachRequest
+        approachRequest = null
+        approach = null
+        request?.cancel()
+    }
+
+    private fun updateApproach(source: RouteSource?, currentRoute: TaskRoute?, returning: Boolean) {
+        val requested = source?.takeUnless { returning }
+        if (approach?.source != requested) clearApproach()
+        if (requested == null || approach != null || !foreground || !startedMap) return
+        val destination = currentRoute?.start() ?: workerLines(requested.features)?.firstOrNull()?.firstOrNull()
+        if (destination == null) {
+            approach = TaskApproach(requested, ApproachPhase.Failed)
+            return
+        }
+        approach = TaskApproach(requested, ApproachPhase.Locating)
+        val job = lifecycleScope.launch(start = CoroutineStart.LAZY) {
+            val request = coroutineContext[Job]
+            val result = try {
+                when (val origin = locationControls.routeOrigin()) {
+                    is ApproachOrigin.Ready -> {
+                        approach = TaskApproach(requested, ApproachPhase.Building)
+                        render()
+                        val position = WorkerRoutePoint(origin.point.longitude, origin.point.latitude)
+                        val routePoints = drivingRouter.approach(position, destination)
+                        if (routePoints.isEmpty()) TaskApproach(requested, ApproachPhase.AtStart)
+                        else TaskApproach(requested, ApproachPhase.Ready, approachFeature(routePoints))
+                    }
+                    ApproachOrigin.NeedsPrecisePermission -> TaskApproach(requested, ApproachPhase.Permission)
+                    ApproachOrigin.LocationDisabled -> TaskApproach(requested, ApproachPhase.Disabled)
+                    ApproachOrigin.Unavailable -> TaskApproach(requested, ApproachPhase.Unavailable)
+                }
+            } catch (_: IOException) {
+                TaskApproach(requested, ApproachPhase.Failed)
+            }
+            if (approachRequest === request) {
+                approachRequest = null
+                approach = result
+                render()
+            }
+        }
+        approachRequest = job
+        job.start()
+    }
+
+    private fun approachFeature(points: List<WorkerRoutePoint>): JsonObject = JsonObject().apply {
+        addProperty("type", "Feature")
+        add("geometry", JsonObject().apply {
+            addProperty("type", "LineString")
+            add("coordinates", JsonArray().apply {
+                points.forEach { point ->
+                    add(JsonArray().apply {
+                        add(point.longitude)
+                        add(point.latitude)
+                    })
+                }
+            })
+        })
+        add("properties", JsonObject().apply { addProperty("kind", "approach") })
+    }
+
+    private fun renderApproach(visible: Boolean) {
+        val phase = approach?.phase ?: ApproachPhase.Unavailable
+        binding.workerApproach.isVisible = visible
+        if (!visible) return
+        val label = getString(when (phase) {
+            ApproachPhase.Locating -> R.string.worker_approach_locating
+            ApproachPhase.Permission -> R.string.worker_approach_permission
+            ApproachPhase.Disabled -> R.string.worker_approach_disabled
+            ApproachPhase.Building -> R.string.worker_approach_building
+            ApproachPhase.Ready -> R.string.worker_approach_ready
+            ApproachPhase.AtStart -> R.string.worker_approach_at_start
+            ApproachPhase.Unavailable -> R.string.worker_approach_no_fix
+            ApproachPhase.Failed -> R.string.worker_approach_failed
+        })
+        if (binding.workerApproachLabel.text != label) binding.workerApproachLabel.text = label
+        binding.workerApproachAction.isVisible = phase !in setOf(ApproachPhase.Locating, ApproachPhase.Building)
+        binding.workerApproachAction.setText(when (phase) {
+            ApproachPhase.Permission -> R.string.worker_approach_allow
+            ApproachPhase.Disabled -> R.string.worker_location_settings
+            ApproachPhase.Ready, ApproachPhase.AtStart -> R.string.worker_approach_rebuild
+            else -> R.string.worker_approach_retry
+        })
+    }
+
     private fun needsRoute(selected: WorkerTask): Boolean =
         selected.status == "in_progress" && hasWorkerLines(selected.features)
 
@@ -364,9 +480,11 @@ class MainActivity : AppCompatActivity() {
         val activeCount = tasks.count { it.status != "completed" }
         val source = routeSource(selected)
         val displayRoute = route?.takeIf { it.source == source }
-        val currentRoute = displayRoute?.features(selected?.routeLeg == "return").orEmpty()
+        val returning = selected?.routeLeg == "return"
+        val currentRoute = displayRoute?.features(returning).orEmpty()
         val loading = source != null && loadingRoute == source
         val routeFailed = source != null && failedRoute == source
+        val partialRoute = displayRoute?.isComplete == false
         binding.workerHeader.isVisible = authenticated
         binding.workerEntry.isVisible = !authenticated
         binding.workerMapContainer.isVisible = authenticated
@@ -388,6 +506,7 @@ class MainActivity : AppCompatActivity() {
         binding.workerState.text = selected?.let {
             getString(when {
                 loading -> R.string.worker_route_loading
+                partialRoute -> R.string.worker_route_partial
                 currentRoute.isNotEmpty() && it.routeLeg == "return" -> R.string.worker_route_back
                 currentRoute.isNotEmpty() && it.roundTrip -> R.string.worker_route_outbound
                 currentRoute.isNotEmpty() -> R.string.worker_route_ready
@@ -418,10 +537,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val displayedError = error ?: if (routeFailed) getString(R.string.worker_route_failed) else null
+        val displayedError = error ?: when {
+            routeFailed -> getString(R.string.worker_route_failed)
+            partialRoute && !loading -> getString(R.string.worker_route_partial_help)
+            else -> null
+        }
         binding.workerError.isVisible = displayedError != null
         binding.workerError.text = displayedError
-        binding.workerRouteRetry.isVisible = routeFailed
+        binding.workerRouteRetry.isVisible = routeFailed || (partialRoute && !loading)
         binding.workerRouteRetry.isEnabled = !busy
         binding.workerAction.isEnabled = !busy
         binding.workerAction.isVisible = selected?.status != "completed" || busy
@@ -436,9 +559,12 @@ class MainActivity : AppCompatActivity() {
             },
         )
 
-        val visibleFeatures = currentRoute.ifEmpty { selected?.features.orEmpty() }
+        updateApproach(source, displayRoute, returning)
+        renderApproach(source != null && !returning && workMap != null)
+        val visibleFeatures = listOfNotNull(approach?.feature) + currentRoute.ifEmpty { selected?.features.orEmpty() }
         val visibleLeg = if (currentRoute.isNotEmpty()) selected?.routeLeg else null
         binding.workerFitMap.isVisible = workMap?.render(visibleFeatures, visibleLeg) == true
+        binding.workerFitMap.setText(if (source != null) R.string.worker_fit_route else R.string.worker_fit_map)
         progressControls.setTask(selected.takeIf { authenticated })
     }
 
@@ -515,10 +641,17 @@ class MainActivity : AppCompatActivity() {
 
     private data class RouteSource(val taskId: Int, val worker: String, val features: List<JsonObject>)
 
-    private class TaskRoute(val source: RouteSource, route: NativeWorkerRoute) {
+    private enum class ApproachPhase { Locating, Permission, Disabled, Building, Ready, AtStart, Unavailable, Failed }
+
+    private data class TaskApproach(val source: RouteSource, val phase: ApproachPhase, val feature: JsonObject? = null)
+
+    private class TaskRoute(val source: RouteSource, private val route: NativeWorkerRoute) {
         private val outbound = route.features(returning = false)
         private val inbound by lazy { route.features(returning = true) }
+        val isComplete: Boolean get() = route.isComplete
 
         fun features(returning: Boolean): List<JsonObject> = if (returning) inbound else outbound
+
+        fun start(): WorkerRoutePoint? = route.start(returning = false)
     }
 }
