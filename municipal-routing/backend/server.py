@@ -11,6 +11,8 @@ from shapely.geometry import Point
 
 from config import CONFIG
 from dispatch_api import register_dispatch_api, restrict_legacy_planning
+from dispatch_planning import plan_assignments
+from dispatch_roads import register_dispatch_roads
 from exports import export_static_map_url, save_geojson, save_kml
 from grid_builder import GridCell, build_grid
 from kml_tools import parse_lines_kml, parse_polygon_kml
@@ -39,7 +41,7 @@ CORS(app, resources={r"^/health$": {"origins": "*"}})
 app.before_request(restrict_legacy_planning)
 
 ensure_directories()
-register_dispatch_api(app)
+register_dispatch_api(app, register_dispatch_roads, plan_assignments)
 
 
 STATE: Dict[str, Optional[object]] = {
@@ -91,7 +93,7 @@ def health() -> object:
 
     return jsonify({
         "ok": True,
-        "version": "0.1.0",
+        "version": "0.2.0",
         "services": {"osrm": "configured" if CONFIG.osrm_base_url else "unconfigured"},
     })
 

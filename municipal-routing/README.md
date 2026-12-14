@@ -30,6 +30,8 @@ To test from another device on a trusted local network, bind `FLASK_HOST` to the
 3. Find the area of work on the map. Zoom to a neighborhood and load roads for the visible area. Select the road segments to assign, draw your own sections, or combine the two methods.
 4. Enter a title and any field instructions, choose the worker, and issue the assignment. The dispatcher workspace shows which assignments are waiting, in progress, or completed.
 
+For automatic distribution, select the workers and review the proposed groups before issuing the tasks together. The planner keeps nearby work together where practical and balances the groups by road length or zone perimeter.
+
 Road selection loads OpenStreetMap data for the visible area, up to 3 km per side. Zoom in if the area is too large or the result is cut off. Drawing remains available if the road-data service is busy. Set `DISPATCH_OVERPASS_URL` to use a different Overpass endpoint.
 
 ## Mobile worker portal
@@ -45,7 +47,9 @@ Open the [worker portal](http://127.0.0.1:5000/worker/) using the server address
 
 For a phone connected by USB, enable and authorize USB debugging, set the debug build's `BACKEND_BASE_URL` to `http://127.0.0.1:5000/`, and run `adb reverse tcp:5000 tcp:5000` with the server running. You can also use `http://127.0.0.1:5000/worker/` in the phone's browser through the same USB connection. Use the same port in the app and the reverse command if you change `FLASK_PORT`.
 
-## KML route-planning API and export
+## Dispatcher KML route-planning API and export
+
+These endpoints require a dispatcher session.
 
 | Step | Request |
 | --- | --- |
