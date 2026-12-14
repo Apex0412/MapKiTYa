@@ -279,7 +279,7 @@ class MapFragment : Fragment(), LayersPanel.Listener {
             } ?: emptyList()
             if (points.size >= 2) {
                 roadsCollection.addPolyline(Polyline(points)).apply {
-                    strokeColor = Color.parseColor("#90CAF9")
+                    setStrokeColor(Color.parseColor("#90CAF9"))
                     strokeWidth = 2f
                 }
             }
@@ -334,11 +334,12 @@ class MapFragment : Fragment(), LayersPanel.Listener {
                     if (points.size >= 2) {
                         val featureType = (featureMap["properties"] as? Map<*, *>)?.get("type") as? String
                         val polyline = routesCollection.addPolyline(Polyline(points)).apply {
-                            strokeColor = if (featureType == "transfer" || featureType == "return") {
+                            val colorValue = if (featureType == "transfer" || featureType == "return") {
                                 Color.parseColor("#B0BEC5")
                             } else {
                                 Color.parseColor(color)
                             }
+                            setStrokeColor(colorValue)
                             strokeWidth = 4f
                             userData = Pair(tractorId, featureType ?: "work")
                         }
@@ -374,7 +375,7 @@ class MapFragment : Fragment(), LayersPanel.Listener {
                     val userData = poly.userData as? Pair<*, *>
                     val type = userData?.second as? String
                     if (type == "work") {
-                        poly.strokeColor = Color.parseColor(item.color)
+                        poly.setStrokeColor(Color.parseColor(item.color))
                     }
                 }
                 legendAdapter.submitList(legendItems.toList())
