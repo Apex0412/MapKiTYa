@@ -1,0 +1,582 @@
+"use strict";
+
+const byId = (id) => document.getElementById(id);
+const statusNames = {
+  assigned: "Назначено",
+  in_progress: "В работе",
+  completed: "Выполнено",
+};
+const state = {
+  map: null,
+  mode: "select",
+  view: "compose",
+  roads: null,
+  selection: new Map(),
+  selectionLayer: null,
+  drawingLayer: null,
+  inspectionLayer: null,
+  points: [],
+  executors: [],
+  tasks: [],
+  inspectedTask: null,
+  roadLoading: false,
+  sessionGeneration: 0,
+};
+
+async function request(path, payload) {
+  const options = { headers: { Accept: "application/json" } };
+  if (payload !== undefined) {
+    options.method = "POST";
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(payload);
+  }
+  const response = await fetch(path, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.ok === false) {
+    const detail = [data.error, data.message].find((item) => typeof item === "string");
+    throw new Error(detail || `Ошибка сервера (${response.status})`);
+  }
+  return data;
+}
+
+function message(element, value, isError = false) {
+  element.textContent = value;
+  element.dataset.error = String(isError);
+}
+
+const mapMessage = (value, isError) => message(byId("map-message"), value, isError);
+
+function button(text, className, onClick) {
+  const element = document.createElement("button");
+  element.type = "button";
+  element.textContent = text;
+  element.className = className;
+  element.addEventListener("click", onClick);
+  return element;
+}
+
+function initializeMap() {
+  if (!window.L) {
+    mapMessage("Карта недоступна. Не удалось загрузить Leaflet.", true);
+    for (const control of byId("map-toolbar").querySelectorAll("button")) {
+      control.disabled = true;
+    }
+    return;
+  }
+  state.map = L.map("map", { zoomControl: false, worldCopyJump: true }).setView([54.955, 37.417], 16);
+  L.control.zoom({ position: "bottomright", zoomInTitle: "Приблизить", zoomOutTitle: "Отдалить" })
+    .addTo(state.map);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+  }).addTo(state.map);
+  state.map.createPane("dispatch-roads").style.zIndex = "410";
+  state.map.createPane("dispatch-selection").style.zIndex = "420";
+  state.map.createPane("dispatch-drawing").style.zIndex = "430";
+  state.map.createPane("dispatch-inspection").style.zIndex = "440";
+  state.roads = L.geoJSON(null, {
+    pane: "dispatch-roads",
+    style: { color: "#23628b", weight: 5, opacity: .76, className: "road-segment" },
+    onEachFeature: bindRoad,
+  }).addTo(state.map);
+  state.selectionLayer = L.geoJSON(null, {
+    pane: "dispatch-selection",
+    interactive: false,
+    style: { color: "#0e8c68", weight: 7, opacity: .95, fillOpacity: .2 },
+  }).addTo(state.map);
+  state.drawingLayer = L.layerGroup().addTo(state.map);
+  state.inspectionLayer = L.geoJSON(null, {
+    pane: "dispatch-inspection",
+    interactive: false,
+    style: { color: "#763aaf", weight: 6, opacity: .96, fillOpacity: .2 },
+  }).addTo(state.map);
+  state.map.on("click", (event) => {
+    if (state.view === "compose" && state.mode !== "select") addPoint(event.latlng);
+  });
+  byId("map").addEventListener("keydown", (event) => {
+    if (event.target !== byId("map") || event.key !== "Enter" || state.mode === "select" || state.view !== "compose") return;
+    event.preventDefault();
+    addPoint(state.map.getCenter());
+  });
+  new ResizeObserver(() => state.map.invalidateSize({ pan: false })).observe(byId("map"));
+}
+
+function roadName(feature) {
+  const properties = feature.properties || {};
+  return properties.name || (properties.ref && `Дорога ${properties.ref}`) || "Дорожный участок";
+}
+
+function roadKey(feature) {
+  return String(feature.id ?? feature.properties?.id ?? JSON.stringify(feature.geometry));
+}
+
+function bindRoad(feature, layer) {
+  const label = document.createElement("span");
+  label.textContent = roadName(feature);
+  layer.bindTooltip(label, { sticky: true });
+  const toggle = () => {
+    if (state.mode !== "select" || state.view !== "compose") return;
+    const key = `road:${roadKey(feature)}`;
+    if (state.selection.has(key)) {
+      state.selection.delete(key);
+    } else {
+      state.selection.set(key, { feature, label: roadName(feature) });
+    }
+    renderSelection();
+  };
+  layer.on("click", toggle);
+  layer.on("add", () => {
+    const path = layer.getElement();
+    if (!path) return;
+    path.setAttribute("tabindex", "0");
+    path.setAttribute("role", "button");
+    path.setAttribute("aria-label", label.textContent);
+    path.onkeydown = (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      event.stopPropagation();
+      toggle();
+    };
+  });
+}
+
+function fitBounds(bounds) {
+  if (bounds?.isValid()) state.map.fitBounds(bounds, { padding: [35, 45], maxZoom: 17 });
+}
+
+function updateRoadAccessibility() {
+  state.roads?.eachLayer((layer) => {
+    const path = layer.getElement();
+    const active = state.mode === "select" && state.view === "compose";
+    path?.setAttribute("tabindex", active ? "0" : "-1");
+    path?.setAttribute("aria-pressed", String(state.selection.has(`road:${roadKey(layer.feature)}`)));
+  });
+}
+
+function renderSelection() {
+  const list = byId("selection-list");
+  list.replaceChildren();
+  state.selectionLayer?.clearLayers();
+  for (const [key, entry] of state.selection) {
+    state.selectionLayer?.addData(entry.feature);
+    const row = document.createElement("li");
+    const show = button(entry.label, "text-button", () => {
+      fitBounds(L.geoJSON(entry.feature).getBounds());
+    });
+    show.title = entry.label;
+    const remove = button("×", "icon-button", () => {
+      state.selection.delete(key);
+      renderSelection();
+      (list.querySelector(".icon-button") || byId("executor")).focus();
+    });
+    remove.setAttribute("aria-label", `Убрать из задания: ${entry.label}`);
+    row.append(show, remove);
+    list.appendChild(row);
+  }
+  const noSelection = state.selection.size === 0;
+  byId("selection-count").textContent = state.selection.size;
+  byId("empty-selection").hidden = !noSelection;
+  byId("clear-selection").hidden = noSelection;
+  byId("fit-selection").hidden = noSelection || state.view !== "compose";
+  byId("submit-task").disabled = noSelection || byId("task-form").dataset.sending === "true";
+  updateRoadAccessibility();
+}
+
+function setMode(mode) {
+  if (state.mode === mode) return;
+  state.mode = mode;
+  state.points = [];
+  const drawing = mode !== "select";
+  for (const control of document.querySelectorAll("[data-mode]")) {
+    control.setAttribute("aria-pressed", String(control.dataset.mode === mode));
+  }
+  byId("map").classList.toggle("drawing", drawing);
+  byId("draw-controls").hidden = !drawing;
+  byId("load-controls").hidden = drawing;
+  if (drawing) state.map?.doubleClickZoom.disable();
+  else state.map?.doubleClickZoom.enable();
+  byId("map-help").textContent = drawing
+    ? "Нажимайте на карту, чтобы добавить точки. С клавиатуры Enter ставит точку в центре карты."
+    : "Загрузите дороги для текущей области и нажмите на нужные участки.";
+  updateRoadAccessibility();
+  renderDrawing();
+}
+
+function addPoint(point) {
+  const last = state.points.at(-1);
+  if (!last || !last.equals(point)) {
+    state.points.push(point);
+    renderDrawing();
+  }
+}
+
+function renderDrawing() {
+  state.drawingLayer?.clearLayers();
+  const area = state.mode === "area";
+  const minimum = area ? 3 : 2;
+  byId("finish-drawing").disabled = state.points.length < minimum;
+  byId("undo-point").disabled = state.points.length === 0;
+  if (state.mode === "select") {
+    mapMessage("");
+    return;
+  }
+  const style = { pane: "dispatch-drawing", interactive: false, color: "#0e8c68", weight: 4, dashArray: "6 6", fillOpacity: .2 };
+  if (state.points.length >= minimum && area) {
+    L.polygon(state.points, style).addTo(state.drawingLayer);
+  } else if (state.points.length > 1) {
+    L.polyline(state.points, style).addTo(state.drawingLayer);
+  }
+  for (const point of state.points) {
+    L.circleMarker(point, { ...style, radius: 5, fillOpacity: 1, fillColor: "#ffffff", dashArray: null })
+      .addTo(state.drawingLayer);
+  }
+  const instruction = area ? "Замкните зону из трёх или более точек." : "Поставьте на карте минимум две точки.";
+  mapMessage(state.points.length === 0 ? instruction : `Точек: ${state.points.length}. ${instruction}`);
+}
+
+function finishDrawing() {
+  const area = state.mode === "area";
+  if (state.points.length < (area ? 3 : 2)) return;
+  const points = state.points.map((point) => [point.lng, point.lat]);
+  const label = area ? "Нарисованная зона" : "Нарисованный участок";
+  const feature = {
+    type: "Feature",
+    geometry: area
+      ? { type: "Polygon", coordinates: [[...points, points[0]]] }
+      : { type: "LineString", coordinates: points },
+    properties: { name: label },
+  };
+  state.selection.set(Symbol(label), { feature, label });
+  setMode("select");
+  renderSelection();
+  mapMessage("Нарисованный участок добавлен в задание.");
+  byId("map-toolbar").querySelector('[data-mode="select"]').focus();
+}
+
+async function loadRoads(fromFile = false) {
+  if (!state.map || state.roadLoading) return;
+  const bounds = state.map.getBounds();
+  if (!fromFile && !canLoadBounds(bounds)) {
+    mapMessage("Приблизьте карту. Загрузить можно область до 3 км по каждой стороне.", true);
+    return;
+  }
+  const generation = state.sessionGeneration;
+  state.roadLoading = true;
+  byId("load-roads").disabled = true;
+  byId("load-local").disabled = true;
+  mapMessage(fromFile ? "Загружаем дороги из файла…" : "Загружаем дороги для выбранной области…");
+  try {
+    const query = new URLSearchParams({
+      west: bounds.getWest(),
+      south: bounds.getSouth(),
+      east: bounds.getEast(),
+      north: bounds.getNorth(),
+    });
+    const { features = [], truncated } = await request(fromFile ? "/roads" : `/api/dispatch/roads?${query}`);
+    if (state.sessionGeneration !== generation) return;
+    const lines = features.filter((feature) => feature.geometry && ["LineString", "MultiLineString"].includes(feature.geometry.type));
+    state.roads.clearLayers();
+    state.roads.addData(lines);
+    updateRoadAccessibility();
+    if (fromFile) fitBounds(state.roads.getBounds());
+    if (!lines.length) {
+      mapMessage("В этой области участки не найдены. Переместите карту или нарисуйте свой участок.");
+    } else {
+      const detail = truncated ? "Приблизьте карту, чтобы увидеть остальные." : "Выберите нужные.";
+      mapMessage(`Загружено дорожных участков: ${lines.length}. ${detail}`);
+    }
+  } catch (error) {
+    if (state.sessionGeneration === generation) {
+      mapMessage(`Не удалось загрузить дороги. ${error.message}`, true);
+    }
+  } finally {
+    state.roadLoading = false;
+    byId("load-roads").disabled = false;
+    byId("load-local").disabled = false;
+  }
+}
+
+function canLoadBounds(bounds) {
+  const { map } = state;
+  const { lat, lng } = bounds.getCenter();
+  const width = map.distance([lat, bounds.getWest()], [lat, bounds.getEast()]);
+  const height = map.distance([bounds.getSouth(), lng], [bounds.getNorth(), lng]);
+  return Math.max(width, height) < 2950 && bounds.getEast() - bounds.getWest() <= .15;
+}
+
+function renderExecutors(preferred) {
+  const select = byId("executor");
+  const selected = String(preferred ?? select.value);
+  select.replaceChildren(new Option("Выберите исполнителя", ""));
+  for (const executor of state.executors) {
+    select.appendChild(new Option(executor.name, executor.id));
+  }
+  if (Array.from(select.options).some((option) => option.value === selected)) {
+    select.value = selected;
+  }
+}
+
+async function refreshExecutors() {
+  const generation = state.sessionGeneration;
+  try {
+    const { executors = [] } = await request("/api/dispatch/executors");
+    if (state.sessionGeneration !== generation) return;
+    state.executors = executors;
+    renderExecutors();
+  } catch (error) {
+    if (state.sessionGeneration === generation) message(byId("task-message"), error.message, true);
+  }
+}
+
+function renderTasks() {
+  const list = byId("task-list");
+  list.replaceChildren();
+  for (const task of state.tasks) {
+    const row = document.createElement("li");
+    const show = button(task.title, "", () => selectTask(task, true));
+    show.dataset.task = String(task.id);
+    show.setAttribute("aria-pressed", String(String(task.id) === state.inspectedTask));
+    const details = document.createElement("span");
+    details.textContent = `${statusNames[task.status] ?? task.status} · ${task.executor_name ?? "Исполнитель"}`;
+    show.appendChild(details);
+    row.appendChild(show);
+    list.appendChild(row);
+  }
+}
+
+function selectTask(task, zoom = false) {
+  state.inspectedTask = task ? String(task.id) : null;
+  const details = byId("task-details");
+  const layer = state.inspectionLayer;
+  layer?.clearLayers();
+  details.replaceChildren();
+  details.hidden = !task;
+  if (task) {
+    const title = document.createElement("strong");
+    title.textContent = task.title;
+    const instructions = document.createElement("p");
+    instructions.textContent = task.instructions || "Дополнительных указаний нет.";
+    details.append(title, instructions);
+    if (task.features?.length) {
+      layer?.addData(task.features);
+      if (zoom && layer) fitBounds(layer.getBounds());
+      details.appendChild(button("Скачать GeoJSON", "geojson-button", () => downloadTask(task)));
+    }
+  }
+  for (const row of byId("task-list").querySelectorAll("button")) {
+    row.setAttribute("aria-pressed", String(row.dataset.task === state.inspectedTask));
+  }
+}
+
+function downloadTask(task) {
+  const geojson = JSON.stringify({ type: "FeatureCollection", features: task.features }, null, 2);
+  const url = URL.createObjectURL(new Blob([geojson], { type: "application/geo+json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `mapkitya-task-${task.id}.geojson`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function refreshTasks() {
+  const generation = state.sessionGeneration;
+  byId("refresh-tasks").disabled = true;
+  try {
+    const { tasks = [] } = await request("/api/dispatch/tasks");
+    if (state.sessionGeneration !== generation) return;
+    state.tasks = tasks;
+    renderTasks();
+    message(byId("tasks-message"), tasks.length ? "" : "Задания ещё не выданы.");
+    if (state.view === "tasks") {
+      selectTask(tasks.find((task) => String(task.id) === state.inspectedTask));
+    }
+  } catch (error) {
+    if (state.sessionGeneration === generation) message(byId("tasks-message"), error.message, true);
+  } finally {
+    byId("refresh-tasks").disabled = false;
+  }
+}
+
+function openView(view) {
+  state.view = view;
+  const composing = view === "compose";
+  byId("compose-panel").hidden = !composing;
+  byId("tasks-panel").hidden = composing;
+  byId("map-toolbar").hidden = !composing;
+  byId("show-compose").setAttribute("aria-pressed", String(composing));
+  byId("show-tasks").setAttribute("aria-pressed", String(!composing));
+  byId("fit-selection").hidden = !composing || state.selection.size === 0;
+  state.selectionLayer?.setStyle({ opacity: composing ? .95 : 0, fillOpacity: composing ? .2 : 0 });
+  byId("map-help").textContent = composing
+    ? "Загрузите дороги для текущей области и нажмите на нужные участки."
+    : "Выберите выданное задание, чтобы увидеть его участки.";
+  updateRoadAccessibility();
+  if (composing) {
+    selectTask(null);
+  } else {
+    setMode("select");
+    byId("map-help").textContent = "Выберите выданное задание, чтобы увидеть его участки.";
+    mapMessage("");
+    refreshTasks();
+  }
+}
+
+async function activate() {
+  state.sessionGeneration++;
+  byId("login-view").hidden = true;
+  byId("dispatch-view").hidden = false;
+  byId("logout").hidden = false;
+  if (!state.map) initializeMap();
+  state.map?.invalidateSize();
+  openView("compose");
+  renderSelection();
+  await refreshExecutors();
+}
+
+byId("login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const submit = event.submitter;
+  submit.disabled = true;
+  try {
+    await request("/api/dispatch/login", { password: byId("password").value });
+    byId("login-form").reset();
+    message(byId("login-message"), "");
+    await activate();
+  } catch (error) {
+    message(byId("login-message"), error.message, true);
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+byId("logout").addEventListener("click", async () => {
+  const logout = byId("logout");
+  logout.disabled = true;
+  try {
+    await request("/api/dispatch/logout", {});
+    state.sessionGeneration++;
+    state.executors = [];
+    state.tasks = [];
+    state.selection.clear();
+    state.roads?.clearLayers();
+    byId("task-form").reset();
+    byId("task-message").textContent = "";
+    byId("tasks-message").textContent = "";
+    setMode("select");
+    openView("compose");
+    renderSelection();
+    renderTasks();
+    renderExecutors();
+    mapMessage("");
+    byId("dispatch-view").hidden = true;
+    byId("login-view").hidden = false;
+    logout.hidden = true;
+    byId("password").focus();
+  } catch (error) {
+    mapMessage(`Не удалось выйти. ${error.message}`, true);
+  } finally {
+    logout.disabled = false;
+  }
+});
+
+byId("load-roads").addEventListener("click", () => loadRoads());
+byId("load-local").addEventListener("click", () => loadRoads(true));
+for (const control of document.querySelectorAll("[data-mode]")) {
+  control.addEventListener("click", () => setMode(control.dataset.mode));
+}
+byId("finish-drawing").addEventListener("click", finishDrawing);
+byId("undo-point").addEventListener("click", () => {
+  state.points.pop();
+  renderDrawing();
+});
+byId("cancel-drawing").addEventListener("click", () => setMode("select"));
+byId("clear-selection").addEventListener("click", () => {
+  state.selection.clear();
+  renderSelection();
+  byId("executor").focus();
+});
+byId("fit-selection").addEventListener("click", () => fitBounds(state.selectionLayer.getBounds()));
+byId("show-compose").addEventListener("click", () => openView("compose"));
+byId("show-tasks").addEventListener("click", () => openView("tasks"));
+byId("refresh-tasks").addEventListener("click", refreshTasks);
+
+byId("open-executor").addEventListener("click", () => {
+  byId("executor-form").reset();
+  byId("executor-form").hidden = false;
+  byId("executor-result").hidden = true;
+  byId("executor-code").textContent = "";
+  message(byId("executor-message"), "");
+  byId("executor-dialog").showModal();
+  byId("executor-name").focus();
+});
+for (const id of ["close-executor", "done-executor"]) {
+  byId(id).addEventListener("click", () => byId("executor-dialog").close());
+}
+byId("executor-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const name = byId("executor-name").value.trim();
+  if (!name) {
+    message(byId("executor-message"), "Введите имя исполнителя.", true);
+    return;
+  }
+  const submit = event.submitter;
+  submit.disabled = true;
+  try {
+    const { executor, code } = await request("/api/dispatch/executors", { name });
+    state.executors.push(executor);
+    renderExecutors(executor.id);
+    byId("executor-form").hidden = true;
+    byId("executor-result").hidden = false;
+    byId("executor-code").textContent = code;
+    byId("done-executor").focus();
+  } catch (error) {
+    message(byId("executor-message"), error.message, true);
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+byId("task-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const title = byId("task-title").value.trim();
+  if (!title || !state.selection.size || form.dataset.sending === "true") {
+    message(byId("task-message"), "Укажите название и выберите участки.", true);
+    return;
+  }
+  if (state.points.length) {
+    message(byId("task-message"), "Завершите или отмените рисование текущего участка.", true);
+    return;
+  }
+  const executorId = byId("executor").value;
+  const selection = Array.from(state.selection.entries());
+  const generation = state.sessionGeneration;
+  form.dataset.sending = "true";
+  byId("submit-task").disabled = true;
+  message(byId("task-message"), "Выдаём задание…");
+  try {
+    await request("/api/dispatch/tasks", {
+      executor_id: Number(executorId),
+      title,
+      instructions: byId("instructions").value.trim(),
+      features: selection.map(([, entry]) => entry.feature),
+    });
+    if (state.sessionGeneration !== generation) return;
+    for (const [key] of selection) state.selection.delete(key);
+    form.reset();
+    byId("executor").value = executorId;
+    message(byId("task-message"), "Задание выдано. Оно доступно исполнителю.");
+    if (state.view === "tasks") refreshTasks();
+  } catch (error) {
+    if (state.sessionGeneration === generation) message(byId("task-message"), error.message, true);
+  } finally {
+    form.dataset.sending = "false";
+    renderSelection();
+  }
+});
+
+request("/api/dispatch/session")
+  .then((session) => { if (session.authenticated) return activate(); })
+  .catch((error) => message(byId("login-message"), error.message, true));

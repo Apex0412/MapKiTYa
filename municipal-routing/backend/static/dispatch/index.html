@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Диспетчерская · MapKiTYa</title>
+  <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/static/dispatch/style.css">
+  <script defer src="/static/vendor/leaflet/leaflet.js"></script>
+  <script defer src="/static/dispatch/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <p class="brand"><span class="brand-mark" aria-hidden="true">M</span>MapKiTYa</p>
+      <span class="header-rule" aria-hidden="true"></span>
+      <span class="workspace-label">Диспетчерская</span>
+      <button class="topbar-button" id="logout" type="button" hidden>Выйти</button>
+    </div>
+  </header>
+
+  <main class="login-layout" id="login-view">
+    <section class="login-card" aria-labelledby="login-heading">
+      <span class="login-mark brand-mark" aria-hidden="true">M</span>
+      <h1 id="login-heading">Вход в диспетчерскую</h1>
+      <p>Войдите, чтобы выбрать участки на карте и выдать задания исполнителям.</p>
+      <form id="login-form">
+        <label for="password">Пароль диспетчера</label>
+        <input id="password" type="password" autocomplete="current-password" required>
+        <button class="primary" type="submit">Войти</button>
+        <p class="feedback" id="login-message" role="status"></p>
+      </form>
+    </section>
+  </main>
+
+  <main class="workspace" id="dispatch-view" hidden>
+    <div class="workspace-heading">
+      <div>
+        <h1>Задания на карте</h1>
+        <p>Выберите дорожные участки или отметьте их вручную.</p>
+      </div>
+      <div class="view-switch" aria-label="Раздел диспетчерской">
+        <button class="switch-button" id="show-compose" type="button" aria-pressed="true">Новое задание</button>
+        <button class="switch-button" id="show-tasks" type="button" aria-pressed="false">Выданные</button>
+      </div>
+    </div>
+
+    <div class="workspace-grid">
+      <section class="map-panel" aria-labelledby="map-heading">
+        <div class="panel-heading">
+          <div>
+            <h2 id="map-heading">Карта участков</h2>
+            <p id="map-help">Загрузите дороги для текущей области и нажмите на нужные участки.</p>
+          </div>
+          <button id="fit-selection" type="button" hidden>Показать выбранное</button>
+        </div>
+        <div class="map-shell">
+          <div id="map" aria-label="Интерактивная карта дорожных участков" aria-describedby="map-help"></div>
+          <div class="map-toolbar" id="map-toolbar">
+            <div class="map-tools" aria-label="Инструменты карты">
+              <button class="tool-button" data-mode="select" type="button" aria-pressed="true">Участки дорог</button>
+              <button class="tool-button" data-mode="line" type="button" aria-pressed="false">Линия</button>
+              <button class="tool-button" data-mode="area" type="button" aria-pressed="false">Зона</button>
+            </div>
+            <div class="load-controls" id="load-controls">
+              <button class="load-button" id="load-roads" type="button">Загрузить дороги на карте</button>
+              <button class="tool-button local-roads" id="load-local" type="button" title="Загрузить дороги из RoadCity.kml">Дороги из файла</button>
+            </div>
+            <div class="draw-controls" id="draw-controls" hidden>
+              <button class="tool-button" id="undo-point" type="button" disabled>Убрать точку</button>
+              <button class="load-button" id="finish-drawing" type="button" disabled>Завершить</button>
+              <button class="tool-button" id="cancel-drawing" type="button">Отменить</button>
+            </div>
+          </div>
+          <p class="map-note" id="map-message" role="status"></p>
+        </div>
+        <footer class="map-footer">
+          <span><i class="legend-line roads-line" aria-hidden="true"></i> Дороги</span>
+          <span><i class="legend-line selection-line" aria-hidden="true"></i> В задании</span>
+          <span><i class="legend-line draft-line" aria-hidden="true"></i> В выданном задании</span>
+        </footer>
+      </section>
+
+      <aside class="inspector" id="compose-panel" aria-labelledby="compose-heading">
+        <div class="panel-heading">
+          <div>
+            <h2 id="compose-heading">Новое задание</h2>
+            <p>Участки и исполнитель</p>
+          </div>
+        </div>
+        <div class="inspector-body">
+          <section class="selection" aria-labelledby="selection-heading">
+            <div class="selection-heading">
+              <h3 id="selection-heading">Выбранные участки <span class="count" id="selection-count">0</span></h3>
+              <button class="text-button" id="clear-selection" type="button" hidden>Очистить</button>
+            </div>
+            <ul class="selection-list" id="selection-list"></ul>
+            <p id="empty-selection" class="empty-selection">Пока пусто. Нажмите на дорогу или нарисуйте участок на карте.</p>
+          </section>
+
+          <form id="task-form">
+            <div class="field-heading">
+              <label for="executor">Исполнитель</label>
+              <button class="text-button" id="open-executor" type="button">Добавить</button>
+            </div>
+            <select id="executor" required>
+              <option value="">Выберите исполнителя</option>
+            </select>
+            <label for="task-title">Название задания</label>
+            <input id="task-title" type="text" maxlength="160" placeholder="Например, очистить улицу" required>
+            <label for="instructions">Указания <span class="optional">необязательно</span></label>
+            <textarea id="instructions" rows="3" maxlength="4000" placeholder="Что нужно выполнить"></textarea>
+            <button class="primary" id="submit-task" type="submit" disabled>Выдать задание</button>
+            <p class="feedback" id="task-message" role="status"></p>
+          </form>
+        </div>
+      </aside>
+
+      <aside class="inspector" id="tasks-panel" aria-labelledby="tasks-heading" hidden>
+        <div class="panel-heading">
+          <div>
+            <h2 id="tasks-heading">Выданные задания</h2>
+            <p>Нажмите на задание, чтобы увидеть его на карте.</p>
+          </div>
+          <button class="text-button" id="refresh-tasks" type="button">Обновить</button>
+        </div>
+        <div class="inspector-body">
+          <p id="tasks-message" class="feedback" role="status"></p>
+          <ul class="task-list" id="task-list"></ul>
+          <div class="task-details" id="task-details" hidden></div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <dialog id="executor-dialog" aria-labelledby="executor-heading">
+    <div class="dialog-header">
+      <h2 id="executor-heading">Добавить исполнителя</h2>
+      <button id="close-executor" class="icon-button" type="button" aria-label="Закрыть">×</button>
+    </div>
+    <form id="executor-form">
+      <label for="executor-name">Имя или название бригады</label>
+      <input id="executor-name" type="text" maxlength="100" required>
+      <button class="primary" type="submit">Создать исполнителя</button>
+      <p class="feedback" id="executor-message" role="status"></p>
+    </form>
+    <div id="executor-result" hidden>
+      <p>Передайте этот код исполнителю для входа. Сохраните код сейчас.</p>
+      <p><code class="entry-code" id="executor-code"></code></p>
+      <button class="primary" id="done-executor" type="button">Готово</button>
+    </div>
+  </dialog>
+</body>
+</html>
