@@ -28,28 +28,34 @@ To test from another device on a trusted local network, bind `FLASK_HOST` to the
 1. Open the [dispatcher workspace](http://127.0.0.1:5000/dispatch/) and sign in with the dispatcher password.
 2. Add a worker and copy the access code shown at creation. Share it privately. The worker can reuse this code to sign in from the mobile browser or Android app.
 3. Find the area of work on the map. Zoom to a neighborhood and load roads for the visible area. Select the road segments to assign, draw your own sections, or combine the two methods.
-4. Enter a title and any field instructions, choose the worker, and issue the assignment. The dispatcher workspace shows which assignments are waiting, in progress, or completed.
+4. Enter a title and any field instructions. Turn on **Round trip** when the worker should retrace the outbound route. Choose the worker and issue the assignment.
 
-For automatic distribution, select the workers and review the proposed groups before issuing the tasks together. The planner keeps nearby work together where practical and balances the groups by road length or zone perimeter.
+For automatic distribution, select the workers and review the proposed groups before issuing the tasks together. The planner keeps nearby work together where practical and balances the groups by road length or zone perimeter. The dispatcher reviews the chosen sections and tracks assignment status. Route generation starts from the worker's assignment after they start work.
 
 Road selection loads OpenStreetMap data for the visible area, up to 3 km per side. Zoom in if the area is too large or the result is cut off. Drawing remains available if the road-data service is busy. Set `DISPATCH_OVERPASS_URL` to use a different Overpass endpoint. Set `DISPATCH_ROADS_SNAPSHOT` to a local OpenStreetMap GeoJSON file containing a `FeatureCollection`, its WGS84 `bbox`, and `LineString` road features. The site labels sections loaded from this snapshot.
 
 ## Mobile worker portal
 
-Open the [worker portal](http://127.0.0.1:5000/worker/) using the server address that the phone can reach. Sign in with the access code and open an assignment to see its instructions and map. Tap the action to start work and the action to complete it when the work is done. Keep the portal or Android app open to receive live updates.
+Open the [worker portal](http://127.0.0.1:5000/worker/) using the server address that the phone can reach. Sign in with the access code and open an assignment to see its instructions and selected sections. The same workflow applies in the Android app:
+
+1. Tap **Start work** to build and show the outbound route. The server uses the configured routing service for any necessary road connections between separated sections.
+2. For a round trip, tap **Start return leg** after finishing the outbound leg. The return follows the outbound geometry in the opposite direction, including its connecting roads.
+3. Tap **Complete work** after the last required leg.
+
+Keep the portal or Android app open to receive live updates. The phone needs a connection to the MapKiTYa server. If a road connection fails to build, check that the routing service is reachable from the server and use the route retry action.
 
 ## Android client
 
 1. Open the `app` directory in Android Studio with JDK 17 and Android SDK 35.
 2. Set `YANDEX_MAPKIT_KEY` in the local `app/local.properties` file or as a Gradle property. Use a key from the Yandex MapKit developer dashboard. The build embeds the key in the Android app.
 3. Keep the default address `http://10.0.2.2:5000/` for the emulator. To use another address, set `BACKEND_BASE_URL` in the same place. Use HTTPS for `release` builds.
-4. Run the debug build from Android Studio. Sign in with the worker access code and open an assignment to view its work sections and instructions.
+4. Run the debug build from Android Studio. Sign in with the worker access code and follow the same assignment steps as in the mobile worker portal.
 
 For a phone connected by USB, enable and authorize USB debugging, set the debug build's `BACKEND_BASE_URL` to `http://127.0.0.1:5000/`, and run `adb reverse tcp:5000 tcp:5000` with the server running. You can also use `http://127.0.0.1:5000/worker/` in the phone's browser through the same USB connection. Use the same port in the app and the reverse command if you change `FLASK_PORT`.
 
 ## Dispatcher KML route-planning API and export
 
-These endpoints require a dispatcher session.
+These endpoints require a dispatcher session and support the separate KML workflow. Routes for issued assignments are built through the worker flow described above.
 
 | Step | Request |
 | --- | --- |
