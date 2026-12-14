@@ -139,6 +139,35 @@ class NativeWorkerRouteTest {
     }
 
     @Test
+    fun retriesFewerAnchorsWhenDenseWaypointsSendDrivingOffTheAssignedRoad() = runBlocking {
+        val work = (0..8).map { index -> point(1.0 + index * 0.00025) }
+        val offRoad = listOf(work.first(), WorkerRoutePoint(1.001, 55.0006), work.last())
+        val requests = mutableListOf<List<WorkerRoutePoint>>()
+        val route = matchWithWorkAnchors(work) { anchors ->
+            requests.add(anchors)
+            if (anchors.size == 2) listOf(offRoad, work) else listOf(offRoad)
+        }
+
+        assertEquals(listOf(9, 3, 2), requests.map { it.size })
+        assertTrue(requests.all { it.first() == work.first() && it.last() == work.last() })
+        assertEquals(work[4], requests[1][1])
+        assertEquals(work, route)
+        assertFalse(followsWork(work, offRoad))
+    }
+
+    @Test
+    fun stopsTryingAlternateAnchorsAsSoonAsARouteFitsTheWork() = runBlocking {
+        val work = (0..8).map { index -> point(1.0 + index * 0.00025) }
+        var attempts = 0
+        val route = matchWithWorkAnchors(work) {
+            attempts++
+            listOf(work.asReversed(), work)
+        }
+        assertEquals(1, attempts)
+        assertEquals(work, route)
+    }
+
+    @Test
     fun boundsAssignmentRequestsWithoutDiscardingWork() = runBlocking {
         val work = (0..80).map { index -> listOf(point(1.0 + index * 0.0003), point(1.0 + (index + 1) * 0.0003)) }
         var calls = 0

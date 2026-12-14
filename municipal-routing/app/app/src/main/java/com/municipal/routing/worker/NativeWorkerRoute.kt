@@ -19,14 +19,18 @@ import com.yandex.mapkit.geometry.Point
 import com.yandex.runtime.Error
 import java.io.IOException
 import java.security.MessageDigest
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -245,25 +249,31 @@ private enum class WorkFit(val detail: String) {
     MATCHED("matched"), GEOMETRY("no_usable_geometry"), ENDPOINTS("endpoints"), LENGTH("length"), CORRIDOR("corridor_or_order"),
 }
 
-internal fun followsWork(work: List<WorkerRoutePoint>, routed: List<WorkerRoutePoint>): Boolean =
-    workFit(work, routed) == WorkFit.MATCHED
+private data class WorkCheck(val fit: WorkFit, val assignedMeters: Int? = null, val routedMeters: Int? = null) {
+    fun summary(): String = if (assignedMeters == null || routedMeters == null) fit.detail
+        else "${fit.detail}(${assignedMeters}m/${routedMeters}m)"
+}
 
-private fun workFit(work: List<WorkerRoutePoint>, routed: List<WorkerRoutePoint>): WorkFit {
+internal fun followsWork(work: List<WorkerRoutePoint>, routed: List<WorkerRoutePoint>): Boolean =
+    checkWork(work, routed).fit == WorkFit.MATCHED
+
+private fun checkWork(work: List<WorkerRoutePoint>, routed: List<WorkerRoutePoint>): WorkCheck {
     if (work.size > MAX_VALIDATION_VERTICES || routed.size > MAX_VALIDATION_VERTICES ||
         !validLine(work) || !validLine(routed)
-    ) return WorkFit.GEOMETRY
+    ) return WorkCheck(WorkFit.GEOMETRY)
     val plane = LocalPlane(work.first())
     val assigned = MeasuredLine(work.map(plane::at))
     val driven = MeasuredLine(routed.map(plane::at))
     val lengthTolerance = (assigned.length * 0.2).coerceIn(10.0, 30.0)
     val endpointTolerance = (assigned.length * 0.25).coerceIn(5.0, WORK_ENDPOINT_METERS)
-    return when {
+    val fit = when {
         assigned.points.first().distanceTo(driven.points.first()) > endpointTolerance ||
             assigned.points.last().distanceTo(driven.points.last()) > endpointTolerance -> WorkFit.ENDPOINTS
         abs(assigned.length - driven.length) > lengthTolerance -> WorkFit.LENGTH
         !driven.sampleNear(assigned) || !assigned.sampleNear(driven) -> WorkFit.CORRIDOR
         else -> WorkFit.MATCHED
     }
+    return WorkCheck(fit, assigned.length.roundToInt(), driven.length.roundToInt())
 }
 
 internal fun workWaypoints(line: List<WorkerRoutePoint>): List<WorkerRoutePoint> {
@@ -297,20 +307,61 @@ internal fun workWaypoints(line: List<WorkerRoutePoint>): List<WorkerRoutePoint>
     return ordered.filterIndexed { index, point -> index == 0 || point != ordered[index - 1] }
 }
 
+internal fun workAnchorTiers(line: List<WorkerRoutePoint>): List<List<WorkerRoutePoint>> {
+    val dense = workWaypoints(line)
+    if (dense.size < 2) return emptyList()
+    val endpoints = listOf(dense.first(), dense.last())
+    if (dense.size == 2) return listOf(endpoints)
+    val plane = LocalPlane(dense.first())
+    val track = MeasuredLine(dense.map(plane::at))
+    val midpoint = (1 until dense.lastIndex).minBy { abs(track.offsets[it] - track.length / 2.0) }
+    return listOf(dense, listOf(dense.first(), dense[midpoint], dense.last()), endpoints).distinct()
+}
+
+internal suspend fun matchWithWorkAnchors(
+    line: List<WorkerRoutePoint>,
+    request: suspend (List<WorkerRoutePoint>) -> List<List<WorkerRoutePoint>>,
+): List<WorkerRoutePoint> {
+    var firstCandidate: List<WorkerRoutePoint>? = null
+    var lastFailure: DrivingRequestFailure? = null
+    for (anchors in workAnchorTiers(line)) {
+        val candidates = try {
+            request(anchors)
+        } catch (failure: DrivingRequestFailure) {
+            routeDebug("work anchors=${anchors.size}: ${failure.category}")
+            if (failure.category == "provider_NotFoundError") {
+                lastFailure = failure
+                continue
+            }
+            if (firstCandidate != null) return firstCandidate
+            throw failure
+        }
+        val checked = withContext(Dispatchers.Default) {
+            candidates.map { candidate -> candidate to checkWork(line, candidate) }
+        }
+        routeDebug("work anchors=${anchors.size}: ${checked.joinToString { it.second.summary() }.ifEmpty { "no_options" }}")
+        checked.firstOrNull { it.second.fit == WorkFit.MATCHED }?.let { return it.first }
+        if (firstCandidate == null) firstCandidate = candidates.firstOrNull { it.isNotEmpty() }
+    }
+    firstCandidate?.let { return it }
+    lastFailure?.let { throw it }
+    return emptyList()
+}
+
 internal suspend fun buildWorkerRoute(
     work: List<List<WorkerRoutePoint>>,
     connect: suspend (WorkerRoutePoint, WorkerRoutePoint) -> List<WorkerRoutePoint>,
     match: suspend (List<WorkerRoutePoint>) -> List<WorkerRoutePoint>,
 ): NativeWorkerRoute {
-    val started = System.nanoTime()
+    val budget = AssignmentDrivingBudget()
     var requests = 0
     suspend fun request(load: suspend () -> List<WorkerRoutePoint>): RouteAttempt {
-        if (requests >= MAX_ASSIGNMENT_REQUESTS || System.nanoTime() - started >= ASSIGNMENT_BUDGET_NS) {
+        if (requests >= MAX_ASSIGNMENT_REQUESTS || !budget.available()) {
             return RouteAttempt(null, "request_budget")
         }
         requests++
         return try {
-            RouteAttempt(load(), "geometry_received")
+            RouteAttempt(withContext(budget) { load() }, "geometry_received")
         } catch (failure: IOException) {
             RouteAttempt(null, (failure as? DrivingRequestFailure)?.category ?: "request_failed")
         }
@@ -319,8 +370,8 @@ internal suspend fun buildWorkerRoute(
     suspend fun tryWork(direction: List<WorkerRoutePoint>): RouteAttempt {
         val attempt = request { match(direction) }
         val points = attempt.points ?: return attempt
-        val fit = withContext(Dispatchers.Default) { workFit(direction, points) }
-        return RouteAttempt(points.takeIf { fit == WorkFit.MATCHED }, fit.detail)
+        val check = withContext(Dispatchers.Default) { checkWork(direction, points) }
+        return RouteAttempt(points.takeIf { check.fit == WorkFit.MATCHED }, check.summary())
     }
 
     val sections = mutableListOf<WorkerRouteSection>()
@@ -352,13 +403,29 @@ internal suspend fun buildWorkerRoute(
     }
     val result = NativeWorkerRoute(sections, missingTransfers)
     routeDebug("work=${work.size}, unmatched=${result.unmatchedWork}, reversed=${sections.count { it.reversedWork }}, " +
-        "gaps=${sections.count { it.transfer } + missingTransfers}, missing_gaps=$missingTransfers, requests=$requests")
+        "gaps=${sections.count { it.transfer } + missingTransfers}, missing_gaps=$missingTransfers, " +
+        "operations=$requests, sdk_requests=${budget.requests}")
     return result
 }
 
 private data class RouteAttempt(val points: List<WorkerRoutePoint>?, val detail: String)
 
 private class DrivingRequestFailure(val category: String) : IOException(category)
+
+private class AssignmentDrivingBudget : AbstractCoroutineContextElement(Key) {
+    private val started = System.nanoTime()
+    var requests = 0
+        private set
+
+    fun available(): Boolean = requests < MAX_ASSIGNMENT_REQUESTS && System.nanoTime() - started < ASSIGNMENT_BUDGET_NS
+
+    fun claim() {
+        if (!available()) throw DrivingRequestFailure("request_budget")
+        requests++
+    }
+
+    companion object Key : CoroutineContext.Key<AssignmentDrivingBudget>
+}
 
 private fun routeDebug(message: String) {
     if (BuildConfig.DEBUG) runCatching { Log.d("MapKiTYaRoute", message) }
@@ -376,12 +443,8 @@ internal class WorkerDrivingRouter {
         return points
     }
 
-    suspend fun matchWork(line: List<WorkerRoutePoint>): List<WorkerRoutePoint> {
-        val candidates = requestRoute(workWaypoints(line), alternatives = 3)
-        return withContext(Dispatchers.Default) {
-            candidates.firstOrNull { followsWork(line, it) } ?: candidates.firstOrNull().orEmpty()
-        }
-    }
+    suspend fun matchWork(line: List<WorkerRoutePoint>): List<WorkerRoutePoint> =
+        matchWithWorkAnchors(line) { anchors -> requestRoute(anchors, alternatives = 3) }
 
     suspend fun approach(current: WorkerRoutePoint, start: WorkerRoutePoint): List<WorkerRoutePoint> {
         if (!current.isValid() || !start.isValid()) throw IOException("Invalid approach endpoints")
@@ -395,6 +458,7 @@ internal class WorkerDrivingRouter {
 
     private suspend fun requestRoute(points: List<WorkerRoutePoint>, alternatives: Int = 1): List<List<WorkerRoutePoint>> {
         if (points.size !in 2..MAX_WAYPOINTS || !validLine(points)) throw DrivingRequestFailure("invalid_waypoints")
+        currentCoroutineContext()[AssignmentDrivingBudget]?.claim()
         return requestDrivingRoute(points, alternatives)
     }
 
