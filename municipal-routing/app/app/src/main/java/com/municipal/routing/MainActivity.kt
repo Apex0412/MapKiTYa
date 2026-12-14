@@ -13,6 +13,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.gson.JsonObject
 import com.municipal.routing.databinding.ActivityWorkerBinding
 import com.municipal.routing.worker.WorkerApi
 import com.municipal.routing.worker.WorkerApiException
@@ -39,6 +40,9 @@ class MainActivity : AppCompatActivity() {
     private var receivedTaskList = false
     private var busy = false
     private var error: String? = null
+    private var route: TaskRoute? = null
+    private var loadingRouteId: Int? = null
+    private var failedRouteId: Int? = null
 
     private val task: WorkerTask?
         get() = tasks.firstOrNull { it.id == selectedTaskId }
@@ -126,14 +130,22 @@ class MainActivity : AppCompatActivity() {
         }
 
         val selected = task
-        val next = when (selected?.status) {
-            "assigned" -> "in_progress"
-            "in_progress" -> "completed"
-            else -> null
-        }
         runAction {
-            if (selected != null && next != null) api.status(selected.id, next)
-            readTasks()
+            when (selected?.status) {
+                "assigned" -> {
+                    updateTask(api.status(selected.id, "in_progress"))
+                    loadRoute()
+                }
+                "in_progress" -> when {
+                    needsRoute(selected) && routeFeatures(selected).isEmpty() -> loadRoute(retry = true)
+                    isOutboundRoundTrip(selected) -> {
+                        updateTask(api.leg(selected.id, "return"))
+                        loadRoute()
+                    }
+                    else -> updateTask(api.status(selected.id, "completed"))
+                }
+                else -> readTasks()
+            }
         }
     }
 
@@ -183,6 +195,9 @@ class MainActivity : AppCompatActivity() {
             tasks = emptyList()
             selectedTaskId = null
             receivedTaskList = false
+            route = null
+            loadingRouteId = null
+            failedRouteId = null
         }
     }
 
@@ -200,12 +215,57 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.worker_new_task, Toast.LENGTH_SHORT).show()
         }
         receivedTaskList = true
+        loadRoute()
+    }
+
+    private fun updateTask(updated: WorkerTask) {
+        tasks = tasks.map { if (it.id == updated.id) updated else it }
+        render()
+    }
+
+    private suspend fun loadRoute(retry: Boolean = false) {
+        val selected = task?.takeIf(::needsRoute) ?: return
+        if (!retry && (routeFeatures(selected).isNotEmpty() || failedRouteId == selected.id)) return
+
+        loadingRouteId = selected.id
+        failedRouteId = null
+        render()
+        try {
+            val paths = api.route(selected.id)
+            route = TaskRoute(selected.id, paths)
+            if (routeFeatures(selected).isEmpty()) failedRouteId = selected.id
+        } catch (failure: IOException) {
+            if (failure is WorkerApiException && failure.statusCode == 401) {
+                throw failure
+            }
+            failedRouteId = selected.id
+        } finally {
+            loadingRouteId = null
+        }
+    }
+
+    private fun needsRoute(selected: WorkerTask): Boolean = selected.status == "in_progress" &&
+        selected.features.any { feature ->
+            feature.getAsJsonObject("geometry")?.get("type")?.asString in ROUTABLE_GEOMETRY
+        }
+
+    private fun isOutboundRoundTrip(selected: WorkerTask): Boolean =
+        selected.roundTrip && selected.routeLeg != "return" && needsRoute(selected)
+
+    private fun routeFeatures(selected: WorkerTask): List<JsonObject> =
+        route?.takeIf { it.taskId == selected.id }?.features.orEmpty().filter { feature ->
+            feature.getAsJsonObject("properties")?.get("direction")?.asString == selected.routeLeg
+        }
     }
 
     private fun render() {
         val selected = task
         val authenticated = signedIn == true
         val activeCount = tasks.count { it.status != "completed" }
+        val routeRequired = selected?.let(::needsRoute) == true
+        val currentRoute = if (routeRequired && selected != null) routeFeatures(selected) else emptyList()
+        val loadingRoute = selected != null && routeRequired && loadingRouteId == selected.id
+        val routeFailed = selected != null && routeRequired && failedRouteId == selected.id
         binding.workerIdentity.text = executorName ?: getString(R.string.worker_role)
         binding.workerQueue.isVisible = authenticated
         binding.workerQueue.isEnabled = !busy
@@ -213,7 +273,15 @@ class MainActivity : AppCompatActivity() {
         binding.workerCode.isVisible = !authenticated
         binding.workerCode.isEnabled = !busy
         binding.workerState.isVisible = selected != null
-        binding.workerState.text = selected?.let { getString(statusLabel(it.status)) }.orEmpty()
+        binding.workerState.text = selected?.let {
+            getString(when {
+                loadingRoute -> R.string.worker_route_loading
+                currentRoute.isNotEmpty() && it.routeLeg == "return" -> R.string.worker_route_back
+                currentRoute.isNotEmpty() && it.roundTrip -> R.string.worker_route_outbound
+                currentRoute.isNotEmpty() -> R.string.worker_route_ready
+                else -> statusLabel(it.status)
+            })
+        }.orEmpty()
         binding.workerState.setTextColor(ContextCompat.getColor(this, if (selected?.status == "assigned") R.color.worker_new else R.color.worker_mint))
         binding.workerTitle.text = selected?.title ?: getString(if (authenticated) R.string.worker_no_jobs else R.string.worker_sign_in_title)
 
@@ -234,21 +302,27 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.workerError.isVisible = error != null
-        binding.workerError.text = error
-        binding.workerAction.isEnabled = !busy
+        val displayedError = error ?: if (routeFailed) getString(R.string.worker_route_failed) else null
+        binding.workerError.isVisible = displayedError != null
+        binding.workerError.text = displayedError
+        binding.workerAction.isEnabled = !busy && !loadingRoute
         binding.workerAction.isVisible = selected?.status != "completed" || busy
         binding.workerAction.setText(
             when {
+                loadingRoute -> R.string.worker_route_loading
                 busy -> R.string.worker_processing
                 !authenticated -> R.string.worker_sign_in
                 selected?.status == "assigned" -> R.string.worker_start
+                routeRequired && currentRoute.isEmpty() -> R.string.worker_route_retry
+                selected?.status == "in_progress" && isOutboundRoundTrip(selected) -> R.string.worker_route_start_return
                 selected?.status == "in_progress" -> R.string.worker_complete
                 else -> R.string.worker_refresh
             },
         )
 
-        binding.workerFitMap.isVisible = workMap?.render(selected?.features.orEmpty()) == true
+        val visibleFeatures = if (routeRequired) currentRoute else selected?.features.orEmpty()
+        val visibleLeg = if (currentRoute.isNotEmpty()) selected?.routeLeg else null
+        binding.workerFitMap.isVisible = workMap?.render(visibleFeatures, visibleLeg) == true
     }
 
     private fun showTaskList() {
@@ -269,6 +343,7 @@ class MainActivity : AppCompatActivity() {
             dialog.setItems(labels.toTypedArray()) { _, position ->
                 selectedTaskId = snapshot[position].id
                 render()
+                if (task?.let(::needsRoute) == true) runAction { loadRoute() }
             }
         }
         dialog.show()
@@ -300,5 +375,8 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         const val SELECTED_TASK = "selected_worker_task"
         const val POLL_DELAY_MS = 8_000L
+        val ROUTABLE_GEOMETRY = setOf("LineString", "MultiLineString", "Polygon", "MultiPolygon")
     }
+
+    private data class TaskRoute(val taskId: Int, val features: List<JsonObject>)
 }

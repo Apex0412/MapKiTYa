@@ -1,6 +1,12 @@
 package com.municipal.routing.worker
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PointF
+import android.graphics.Typeface
 import androidx.core.content.ContextCompat
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
@@ -14,9 +20,12 @@ import com.yandex.mapkit.geometry.LinearRing
 import com.yandex.mapkit.geometry.Point
 import com.yandex.mapkit.geometry.Polygon
 import com.yandex.mapkit.geometry.Polyline
+import com.yandex.mapkit.geometry.PolylinePosition
 import com.yandex.mapkit.map.CameraPosition
+import com.yandex.mapkit.map.IconStyle
 import com.yandex.mapkit.map.MapLoadedListener
 import com.yandex.mapkit.mapview.MapView
+import com.yandex.runtime.image.ImageProvider
 
 /** Renders a task in the map area above the bottom sheet. */
 internal class WorkerMap(context: Context, onMapLoaded: () -> Unit) {
@@ -24,8 +33,13 @@ internal class WorkerMap(context: Context, onMapLoaded: () -> Unit) {
     private val map = view.mapWindow.map
     private val collection = map.mapObjects.addCollection()
     private val accent = ContextCompat.getColor(context, R.color.worker_mint)
+    private val amber = ContextCompat.getColor(context, R.color.worker_new)
+    private val ink = ContextCompat.getColor(context, R.color.worker_mint_ink)
     private val listener = MapLoadedListener { onMapLoaded() }
+    private val startMark by lazy { marker(context.getString(R.string.worker_map_start), accent) }
+    private val finishMark by lazy { marker(context.getString(R.string.worker_map_finish), amber) }
     private var visibleFeatures: List<JsonObject> = emptyList()
+    private var visibleLeg: String? = null
     private var points: List<Point> = emptyList()
 
     init {
@@ -44,22 +58,27 @@ internal class WorkerMap(context: Context, onMapLoaded: () -> Unit) {
         MapKitFactory.getInstance().onStop()
     }
 
-    fun render(features: List<JsonObject>): Boolean {
-        if (features == visibleFeatures) return points.isNotEmpty()
+    fun render(features: List<JsonObject>, leg: String? = null): Boolean {
+        if (features == visibleFeatures && leg == visibleLeg) return points.isNotEmpty()
         visibleFeatures = features
+        visibleLeg = leg
         collection.clear()
         val positions = mutableListOf<Point>()
         for (feature in features) {
             val geometry = feature.get("geometry")?.takeIf { it.isJsonObject }?.asJsonObject ?: continue
             val coords = geometry.get("coordinates")?.arrayOrNull() ?: continue
+            val transfer = feature.getAsJsonObject("properties")?.get("kind")?.asString == "transfer"
             when (geometry.get("type")?.asString) {
-                "LineString" -> drawLine(coords, positions)
-                "MultiLineString" -> coords.forEach { it.arrayOrNull()?.let { line -> drawLine(line, positions) } }
+                "LineString" -> drawLine(coords, positions, leg, transfer)
+                "MultiLineString" -> coords.forEach {
+                    it.arrayOrNull()?.let { line -> drawLine(line, positions, leg, transfer) }
+                }
                 "Polygon" -> drawPolygon(coords, positions)
                 "MultiPolygon" -> coords.forEach { it.arrayOrNull()?.let { polygon -> drawPolygon(polygon, positions) } }
             }
         }
         points = positions
+        if (leg != null && positions.isNotEmpty()) drawEndpoints(positions)
         view.post { fit() }
         return points.isNotEmpty()
     }
@@ -77,17 +96,68 @@ internal class WorkerMap(context: Context, onMapLoaded: () -> Unit) {
         map.move(CameraPosition(camera.target, minOf(camera.zoom, 17f), 0f, 0f))
     }
 
-    private fun drawLine(coordinates: JsonArray, positions: MutableList<Point>) {
+    private fun drawLine(coordinates: JsonArray, positions: MutableList<Point>, leg: String?, transfer: Boolean) {
         val line = coordinates.mapNotNull(::position)
         if (line.size < 2) return
         positions.addAll(line)
+        val color = if (leg == "return") amber else accent
         collection.addPolyline(Polyline(line)).apply {
-            setStrokeColor(accent)
-            strokeWidth = 5f
+            setStrokeColor(color)
+            strokeWidth = if (leg != null && transfer) 4f else 6f
             outlineWidth = 2f
-            outlineColor = 0xFF112C28.toInt()
+            outlineColor = ink
             zIndex = 2f
+            if (leg != null && transfer) {
+                setDashLength(9f)
+                setGapLength(6f)
+            }
+            if (leg != null) {
+                val segment = (0 until line.lastIndex).maxByOrNull { index ->
+                    val a = line[index]
+                    val b = line[index + 1]
+                    val dy = b.latitude - a.latitude
+                    val dx = b.longitude - a.longitude
+                    dx * dx + dy * dy
+                } ?: return@apply
+                addArrow(PolylinePosition(segment, 0.55), 17f, color).setOutlineColor(ink)
+            }
         }
+    }
+
+    private fun drawEndpoints(positions: List<Point>) {
+        val anchor = IconStyle().setAnchor(PointF(0.5f, 1f))
+        val start = positions.first()
+        val finish = positions.last()
+        collection.addPlacemark(start, startMark, anchor).zIndex = 4f
+        if (start.latitude != finish.latitude || start.longitude != finish.longitude) {
+            collection.addPlacemark(finish, finishMark, anchor).zIndex = 4f
+        }
+    }
+
+    private fun marker(label: String, color: Int): ImageProvider {
+        val density = view.resources.displayMetrics.density
+        val brush = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = density * 12f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }
+        val width = (brush.measureText(label) + 22f * density).toInt()
+        val height = (31f * density).toInt()
+        val bodyHeight = 25f * density
+        val middle = width / 2f
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        brush.color = color
+        canvas.drawRoundRect(0f, 0f, width.toFloat(), bodyHeight, 10f * density, 10f * density, brush)
+        canvas.drawPath(Path().apply {
+            moveTo(middle - 5f * density, bodyHeight - density)
+            lineTo(middle, height.toFloat())
+            lineTo(middle + 5f * density, bodyHeight - density)
+            close()
+        }, brush)
+        brush.color = ink
+        brush.textAlign = Paint.Align.CENTER
+        canvas.drawText(label, middle, (bodyHeight - brush.ascent() - brush.descent()) / 2f, brush)
+        return ImageProvider.fromBitmap(bitmap)
     }
 
     private fun drawPolygon(coordinates: JsonArray, positions: MutableList<Point>) {

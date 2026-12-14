@@ -16,6 +16,15 @@
     <string name="worker_map_unavailable">Карта недоступна</string>
     <string name="worker_fit_map">К участкам</string>
     <string name="worker_start">Начать работу</string>
+    <string name="worker_route_loading">Строим маршрут…</string>
+    <string name="worker_route_ready">Маршрут готов</string>
+    <string name="worker_route_outbound">Туда</string>
+    <string name="worker_route_back">Обратно</string>
+    <string name="worker_route_start_return">Начать обратный путь</string>
+    <string name="worker_route_failed">Не удалось загрузить маршрут.</string>
+    <string name="worker_route_retry">Повторить построение</string>
+    <string name="worker_map_start">Старт</string>
+    <string name="worker_map_finish">Финиш</string>
     <string name="worker_complete">Завершить работу</string>
     <string name="worker_assigned">Назначено</string>
     <string name="worker_in_progress">В работе</string>
