@@ -143,6 +143,9 @@ def register_dispatch_api(app: Flask, register_roads=None, plan_assignments=None
         connection.executescript(SCHEMA)
 
     with database(database_path, write=True) as connection:
+        executor_columns = {column["name"] for column in connection.execute("PRAGMA table_info(executors)")}
+        if "archived_at" not in executor_columns:
+            connection.execute("ALTER TABLE executors ADD COLUMN archived_at TEXT")
         task_columns = {column["name"] for column in connection.execute("PRAGMA table_info(tasks)")}
         for name, definition in TASK_ROUTE_COLUMNS.items():
             if name not in task_columns:
@@ -211,7 +214,7 @@ def validate_request():
         return fail("Open this API from the local MapKiTYa site.", 403)
     request.max_content_length = MAX_REQUEST_BYTES
     logout_without_body = request.endpoint in {"dispatch_api.dispatcher_logout", "worker_api.worker_logout"} and not request.content_length
-    if request.method == "POST" and not request.is_json and not logout_without_body:
+    if request.method in {"POST", "PATCH"} and not request.is_json and not logout_without_body:
         return fail("Send a JSON object.", 415)
     return None
 
@@ -265,6 +268,8 @@ require_worker = require_role("worker")
 
 
 def role_error(role: str):
+    if role == "worker" and session.get("role") == role:
+        refresh_worker_session()
     actual_role = session.get("role")
     if actual_role != role:
         return fail("Sign in to continue.", 401 if not actual_role else 403)
@@ -309,9 +314,22 @@ def sign_in(role: str, name: str, executor_id: int | None = None):
 
 
 def session_status(role: str):
+    if role == "worker" and session.get("role") == role:
+        refresh_worker_session()
     if session.get("role") == role:
         return jsonify(ok=True, authenticated=True, name=session["name"])
     return jsonify(ok=True, authenticated=False)
+
+
+def refresh_worker_session() -> None:
+    with database(store().database) as connection:
+        row = connection.execute(
+            "SELECT name FROM executors WHERE id = ? AND archived_at IS NULL", (session.get("executor_id"),)
+        ).fetchone()
+    if row is None:
+        session.clear()
+    elif session.get("name") != row["name"]:
+        session["name"] = row["name"]
 
 
 def sign_out(role: str):
@@ -379,7 +397,8 @@ def worker_login():
     dispatch = store()
     with database(dispatch.database) as connection:
         executor = connection.execute(
-            "SELECT id, name FROM executors WHERE code_digest = ?", (dispatch.digest("worker", code),)
+            "SELECT id, name FROM executors WHERE code_digest = ? AND archived_at IS NULL",
+            (dispatch.digest("worker", code),),
         ).fetchone()
     if executor is None:
         return fail("The executor code is incorrect.", 401)
@@ -400,7 +419,7 @@ def worker_logout():
 @require_dispatcher
 def list_executors():
     with database(store().database) as connection:
-        executors = connection.execute("SELECT id, name FROM executors ORDER BY id").fetchall()
+        executors = connection.execute("SELECT id, name FROM executors WHERE archived_at IS NULL ORDER BY id").fetchall()
     return jsonify(ok=True, executors=[dict(executor) for executor in executors])
 
 
@@ -420,6 +439,64 @@ def add_executor():
                 formatted_code = "-".join(code[index:index + 4] for index in range(0, 12, 4))
                 return jsonify(ok=True, executor={"id": insert.lastrowid, "name": name}, code=formatted_code), 201
     return fail("Could not create an executor code. Try again.", 503)
+
+
+@dispatch_blueprint.patch("/executors/<int:executor_id>")
+@require_dispatcher
+def rename_executor(executor_id: int):
+    if not 0 < executor_id < 2**63:
+        return fail("Executor not found.", 404)
+    name = field_text(payload().get("name"), "Name", 100)
+    with database(store().database, write=True) as connection:
+        edit = connection.execute(
+            "UPDATE executors SET name = ? WHERE id = ? AND archived_at IS NULL", (name, executor_id)
+        )
+        if not edit.rowcount:
+            return fail("Executor not found.", 404)
+    return jsonify(ok=True, executor={"id": executor_id, "name": name})
+
+
+@dispatch_blueprint.delete("/executors/<int:executor_id>")
+@require_dispatcher
+def archive_executor(executor_id: int):
+    if not 0 < executor_id < 2**63:
+        return fail("Executor not found.", 404)
+    if request.get_data(cache=True):
+        if not request.is_json:
+            return fail("Send a JSON object.", 415)
+        data = payload()
+    else:
+        data = {}
+    replacement_id = check_executor_id(data["replacement_id"]) if "replacement_id" in data else None
+    if replacement_id == executor_id:
+        return fail("Choose a different executor as the replacement.")
+
+    with database(store().database, write=True) as connection:
+        identifiers = [executor_id, replacement_id] if replacement_id is not None else [executor_id]
+        names = executor_names(connection, identifiers)
+        if executor_id not in names:
+            return fail("Executor not found.", 404)
+        if replacement_id is not None and replacement_id not in names:
+            return fail("Replacement executor not found.", 404)
+        unfinished = connection.execute(
+            "SELECT COUNT(*) FROM tasks WHERE executor_id = ? AND status != 'completed'", (executor_id,)
+        ).fetchone()[0]
+        if unfinished and replacement_id is None:
+            return jsonify(
+                ok=False,
+                error="Choose a replacement executor for the unfinished tasks.",
+                unfinished_count=unfinished,
+            ), 409
+        timestamp = now_utc()
+        if unfinished:
+            connection.execute(
+                """UPDATE tasks SET executor_id = ?, status = 'assigned', updated_at = ?, started_at = NULL,
+                          completed_at = NULL, route_leg = 'outbound', route_geojson = NULL
+                   WHERE executor_id = ? AND status != 'completed'""",
+                (replacement_id, timestamp, executor_id),
+            )
+        connection.execute("UPDATE executors SET archived_at = ? WHERE id = ?", (timestamp, executor_id))
+    return jsonify(ok=True, archived_id=executor_id, reassigned_count=unfinished)
 
 
 def geojson_position(value) -> bool:
@@ -508,7 +585,7 @@ def check_executor_id(identifier) -> int:
 def executor_names(connection: sqlite3.Connection, identifiers: list[int]) -> dict[int, str]:
     placeholders = ",".join("?" for _ in identifiers)
     rows = connection.execute(
-        f"SELECT id, name FROM executors WHERE id IN ({placeholders})", identifiers
+        f"SELECT id, name FROM executors WHERE archived_at IS NULL AND id IN ({placeholders})", identifiers
     ).fetchall()
     return {row["id"]: row["name"] for row in rows}
 
@@ -620,14 +697,25 @@ def create_task_batch():
 def list_worker_tasks():
     with database(store().database) as connection:
         rows = connection.execute(
-            f"{TASK_QUERY} WHERE tasks.executor_id = ? ORDER BY tasks.id DESC", (session["executor_id"],)
+            f"{TASK_QUERY} WHERE tasks.executor_id = ? AND executors.archived_at IS NULL ORDER BY tasks.id DESC",
+            (session["executor_id"],),
         ).fetchall()
     return jsonify(ok=True, tasks=[task_data(row) for row in rows])
 
 
 def owned_task(connection: sqlite3.Connection, task_id: int):
     return connection.execute(
-        f"{TASK_QUERY} WHERE tasks.id = ? AND tasks.executor_id = ?", (task_id, session["executor_id"])
+        f"{TASK_QUERY} WHERE tasks.id = ? AND tasks.executor_id = ? AND executors.archived_at IS NULL",
+        (task_id, session["executor_id"]),
+    ).fetchone()
+
+
+def owned_route_task(connection: sqlite3.Connection, task_id: int, executor_id: int):
+    return connection.execute(
+        """SELECT tasks.status, tasks.features, tasks.round_trip, tasks.route_geojson
+           FROM tasks JOIN executors ON executors.id = tasks.executor_id
+           WHERE tasks.id = ? AND tasks.executor_id = ? AND executors.archived_at IS NULL""",
+        (task_id, executor_id),
     ).fetchone()
 
 
@@ -641,10 +729,7 @@ def worker_task_route(task_id: int):
     executor_id = session["executor_id"]
     with ROUTE_BUILD_LOCKS[task_id % len(ROUTE_BUILD_LOCKS)]:
         with database(db_path) as connection:
-            row = connection.execute(
-                "SELECT status, features, round_trip, route_geojson FROM tasks WHERE id = ? AND executor_id = ?",
-                (task_id, executor_id),
-            ).fetchone()
+            row = owned_route_task(connection, task_id, executor_id)
         if row is None:
             return fail("Task not found.", 404)
         if row["status"] == "assigned":
@@ -665,16 +750,14 @@ def worker_task_route(task_id: int):
             return fail(str(exc), 422)
 
         with database(db_path, write=True) as connection:
-            connection.execute(
-                "UPDATE tasks SET route_geojson = ? WHERE id = ? AND executor_id = ? AND route_geojson IS NULL",
-                (serialized, task_id, executor_id),
-            )
-            saved = connection.execute(
-                "SELECT route_geojson FROM tasks WHERE id = ? AND executor_id = ?", (task_id, executor_id)
-            ).fetchone()
-        if saved is None:
-            return fail("Task not found.", 404)
-    return jsonify(ok=True, route=json.loads(saved["route_geojson"]))
+            saved = owned_route_task(connection, task_id, executor_id)
+            if saved is None:
+                return fail("Task not found.", 404)
+            if saved["route_geojson"] is None:
+                connection.execute("UPDATE tasks SET route_geojson = ? WHERE id = ?", (serialized, task_id))
+            else:
+                serialized = saved["route_geojson"]
+    return jsonify(ok=True, route=json.loads(serialized))
 
 
 @worker_blueprint.post("/tasks/<int:task_id>/leg")
