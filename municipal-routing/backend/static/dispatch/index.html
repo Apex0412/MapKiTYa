@@ -85,7 +85,7 @@
       <span class="composer-collapse">Свернуть</span>
     </label>
     <div class="workspace-overlays">
-      <aside class="inspector" id="compose-panel" aria-labelledby="compose-heading">
+      <aside class="inspector compose-dock" id="compose-panel" aria-labelledby="compose-heading">
         <div class="panel-heading">
           <div class="panel-title">
             <span class="panel-icon"><span class="ui-icon icon-plus" aria-hidden="true"></span></span>
@@ -93,14 +93,16 @@
           </div>
         </div>
         <div class="inspector-body">
-          <section class="selection" aria-labelledby="selection-heading">
-            <div class="selection-heading">
+          <details class="selection" id="selection-review">
+            <summary class="selection-heading">
               <h3 id="selection-heading">Участки <span class="count" id="selection-count">0</span></h3>
-              <button class="text-button" id="clear-selection" type="button" hidden>Очистить</button>
+            </summary>
+            <div class="selection-review-body">
+              <button class="text-button" id="clear-selection" type="button" hidden>Очистить список</button>
+              <ul class="selection-list" id="selection-list"></ul>
+              <p id="empty-selection" class="empty-selection">Выберите дорогу или нарисуйте участок.</p>
             </div>
-            <ul class="selection-list" id="selection-list"></ul>
-            <p id="empty-selection" class="empty-selection">Выберите дорогу или нарисуйте участок.</p>
-          </section>
+          </details>
 
           <form id="task-form">
             <div class="field-heading">
@@ -112,12 +114,18 @@
             </select>
             <label for="task-title">Название задания</label>
             <input id="task-title" type="text" maxlength="160" placeholder="Например, очистить улицу" required>
-            <label for="instructions">Указания <span class="optional">необязательно</span></label>
-            <textarea id="instructions" rows="3" maxlength="4000" placeholder="Что нужно выполнить"></textarea>
-            <label class="route-option" for="round-trip">
-              <input id="round-trip" type="checkbox" aria-labelledby="round-trip-label" aria-describedby="round-trip-help">
-              <span><span id="round-trip-label">Туда и обратно</span><small id="round-trip-help">Вернуться к месту начала работы</small></span>
-            </label>
+            <div class="compose-options">
+              <label class="route-option" for="round-trip" title="Вернуться к месту начала работы">
+                <input id="round-trip" type="checkbox" role="switch" aria-labelledby="round-trip-label" aria-describedby="round-trip-help">
+                <span id="round-trip-label">Туда и обратно</span>
+                <span class="accessible-only" id="round-trip-help">Вернуться к месту начала работы</span>
+              </label>
+              <details class="compose-instructions" id="compose-instructions">
+                <summary>Указания</summary>
+                <label class="accessible-only" for="instructions">Что нужно выполнить</label>
+                <textarea id="instructions" rows="2" maxlength="4000" placeholder="Что нужно выполнить"></textarea>
+              </details>
+            </div>
             <section class="time-estimate" aria-labelledby="estimate-heading">
               <div class="field-heading">
                 <h3 id="estimate-heading">Оценка времени</h3>

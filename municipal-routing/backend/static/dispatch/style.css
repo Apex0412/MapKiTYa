@@ -216,6 +216,95 @@ body:has(#dispatch-view:not([hidden])) #logout { gap: 5px; min-height: 34px; pad
 .estimate-metrics dd { margin: 1px 0 0; font-size: 13px; font-weight: 800; line-height: 1.2; }
 .estimate-source { margin-top: 4px; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .estimate-source a { color: var(--accent); text-underline-offset: 2px; }
+.compose-dock {
+  width: min(100%, 296px);
+  margin-left: auto;
+  border: 1px solid #ffffffe0;
+  border-radius: 14px;
+  background: linear-gradient(142deg, #ffffffa3, #edf9f191);
+  backdrop-filter: blur(9px) saturate(110%);
+  box-shadow: 0 4px 18px #14393829;
+}
+.compose-dock > .panel-heading { padding: 7px 10px; border-bottom-color: #8faea84d; }
+.compose-dock .panel-heading h2 { font-size: 17px; }
+.compose-dock .panel-title { gap: 7px; }
+.compose-dock .panel-icon { width: 25px; height: 25px; border-radius: 7px; background: #d9f3e4b8; }
+.compose-dock .panel-icon .ui-icon { width: 15px; height: 15px; }
+.compose-dock .inspector-body { padding: 7px 9px 9px; }
+.compose-dock .selection { margin: 0 0 5px; padding: 0; border: 1px solid #b3c8bf91; border-radius: 8px; background: #f6fbf6a6; }
+.compose-dock summary { list-style: none; cursor: pointer; }
+.compose-dock summary::-webkit-details-marker { display: none; }
+.compose-dock summary::after { content: ""; flex: none; width: 6px; height: 6px; margin: -2px 1px 0 3px; border: solid #3c6157; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.compose-dock details[open] > summary::after { margin-top: 3px; transform: rotate(225deg); }
+.compose-dock .selection-heading { min-height: 29px; padding: 2px 7px; }
+.compose-dock .selection h3 { font-size: 13px; }
+.compose-dock .count { min-width: 18px; height: 18px; padding: 0 4px; background: #c9e9d8cb; font-size: 11px; }
+.selection-review-body { padding: 0 7px 4px; }
+.selection-review-body > button { padding: 2px 3px; font-size: 12px; }
+.compose-dock .selection-list:not(:empty) { margin-top: 2px; max-height: 104px; }
+.compose-dock .selection-list li { min-height: 29px; }
+.compose-dock .selection-list .text-button { padding-block: 2px; font-size: 12px; }
+.compose-dock .selection-list .icon-button { width: 28px; min-width: 28px; height: 28px; font-size: 18px; }
+.compose-dock .empty-selection { margin-top: 0; font-size: 12px; }
+.compose-dock label, .compose-dock .field-heading .text-button { font-size: 12px; }
+.compose-dock .field-heading { min-height: 19px; }
+.compose-dock .field-heading .text-button { padding: 1px 3px; }
+.compose-dock #task-form > label { margin-top: 6px; }
+.compose-dock #task-form input:not([type="checkbox"]),
+.compose-dock #task-form select,
+.compose-dock #task-form textarea {
+  min-height: 33px;
+  margin-top: 2px;
+  padding: 5px 7px;
+  border-color: #9caea9b8;
+  border-radius: 7px;
+  background: #ffffffc7;
+  font-size: 14px;
+}
+.compose-dock #task-form textarea { min-height: 56px; }
+.compose-options { display: grid; grid-template-columns: 1.36fr 1fr; align-items: start; gap: 5px; margin-top: 6px; }
+.compose-options .route-option, .compose-instructions summary {
+  min-height: 29px;
+  padding: 3px 6px;
+  border: 1px solid #b3c8bf91;
+  border-radius: 7px;
+  background: #f7fcf8a8;
+  font-size: 12px;
+  font-weight: 760;
+}
+.compose-options .route-option { gap: 5px; white-space: nowrap; }
+.compose-instructions summary { display: flex; align-items: center; justify-content: space-between; gap: 2px; }
+.compose-instructions[open] { grid-column: 1 / -1; }
+#task-form .compose-options .route-option input {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  width: 25px;
+  height: 14px;
+  margin: 0;
+  padding: 1px;
+  border: 1px solid #69867b;
+  background: #e0ebe5;
+  cursor: pointer;
+}
+.compose-options .route-option input::before { content: ""; width: 9px; height: 9px; flex: none; border-radius: 50%; background: #4e6a60; }
+#task-form .compose-options .route-option input:checked { justify-content: end; background: #145e4b; border-color: #145e4b; }
+.compose-options .route-option input:checked::before { background: #d5ffed; }
+.compose-options .route-option:has(input:checked) { background: #d6f3e5c7; border-color: #8ac7afbd; }
+.compose-dock .time-estimate { margin-top: 5px; padding: 4px 6px; border-color: #b3c8bf8c; border-radius: 8px; background: #f6fbf7a8; }
+.compose-dock .time-estimate h3 { font-size: 12px; }
+.compose-dock .estimate-metrics { gap: 3px; }
+.compose-dock .estimate-metrics div { padding: 4px; }
+.compose-dock .estimate-metrics dd { font-size: 12px; }
+.compose-dock #submit-task, .compose-dock #open-plan { margin-top: 5px; min-height: 34px; padding: 4px 7px; font-size: 13px; border-radius: 8px; }
+.compose-dock #open-plan { min-height: 30px; border-color: #b3c8bf91; background: #f9fff7a8; }
+.compose-dock #open-plan:not(:disabled):hover { background: #daefe3; }
+.compose-dock .feedback:not(:empty) { margin-top: 4px; font-size: 12px; }
+@media (max-width: 760px) {
+  .compose-dock #task-form input:not([type="checkbox"]),
+  .compose-dock #task-form select,
+  .compose-dock #task-form textarea { font-size: 16px; }
+}
 .optional { color: var(--muted); font-size: 12px; font-weight: 520; margin-left: 5px; }
 .primary, .secondary { width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 13px; }
 .primary { background: var(--mint); color: #0b3329; border-color: #36be8e; margin-top: 15px; font-size: 15px; font-weight: 820; }

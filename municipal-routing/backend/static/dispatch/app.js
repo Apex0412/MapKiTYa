@@ -298,6 +298,10 @@ function refreshEstimate(immediate = false) {
 
 byId("estimate-time").addEventListener("click", () => refreshEstimate(true));
 byId("round-trip").addEventListener("change", () => refreshEstimate());
+byId("task-form").addEventListener("reset", () => {
+  byId("selection-review").open = false;
+  byId("compose-instructions").open = false;
+});
 
 function setMode(mode) {
   if (state.mode === mode) return;
