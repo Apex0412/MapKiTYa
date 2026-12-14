@@ -337,14 +337,33 @@ body:has(#dispatch-view:not([hidden])) #logout { gap: 5px; min-height: 34px; pad
 .login-mark { width: 59px; height: 59px; border-radius: 16px; margin-bottom: 24px; }
 .login-card h1 { font-size: clamp(29px, 3vw, 44px); line-height: 1.08; font-weight: 830; letter-spacing: -.052em; margin: 0 0 25px; }
 .login-card .primary { min-height: 51px; margin-top: 16px; font-size: 16px; }
-.login-card #password { min-height: 52px; }
+.login-card input { min-height: 52px; }
+.auth-field + .auth-field { margin-top: 13px; }
+.auth-field > input, .password-field { margin-top: 5px; }
+.auth-hint { margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.password-field { position: relative; }
+#login-form .password-field input, #executor-form .password-field input, .password-field input { margin-top: 0; padding-right: 47px; }
+.password-reveal { position: absolute; inset: 4px 5px 4px auto; display: inline-grid; place-items: center; min-width: 40px; padding: 0; border: 0; background: transparent; color: #3c655a; }
+.eye-icon { position: relative; display: block; width: 19px; height: 12px; border: 1.6px solid currentColor; border-radius: 75% 75% 75% 75% / 85% 85% 85% 85%; }
+.eye-icon::before { position: absolute; inset: 2px 0 auto 5px; width: 6px; height: 6px; border: 1.3px solid currentColor; border-radius: 50%; content: ""; }
+.password-reveal[data-visible="true"] .eye-icon::after { position: absolute; top: 4px; left: -2px; width: 21px; height: 1.5px; background: currentColor; transform: rotate(-38deg); content: ""; }
+#login-message[data-error="true"]:not(:empty) { padding: 9px 11px; border-radius: 9px; background: #f7e8e6; }
 
 dialog { width: min(calc(100% - 26px), 460px); border: 1px solid var(--border); background: var(--paper); color: var(--ink); border-radius: 18px; padding: 20px; box-shadow: 0 30px 80px #0b182e45; }
 dialog::backdrop { background: #0b172999; }
 .dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 17px; }
 .dialog-header h2 { font-size: 22px; letter-spacing: -.035em; }
 #executor-result p { font-size: 14px; line-height: 1.5; color: var(--muted); }
-.entry-code { display: inline-block; margin-top: 10px; border-radius: 8px; padding: 7px 12px; background: var(--mint-light); color: var(--accent); font-size: 21px; font-weight: 780; user-select: all; }
+.accounts-dialog { width: min(calc(100% - 26px), 500px); max-height: calc(100dvh - 30px); overflow-y: auto; }
+#manage-executor-dialog { width: min(calc(100% - 26px), 555px); }
+.account-dialog-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.account-dialog-title h2 { font-size: 21px; line-height: 1.2; }
+.accounts-dialog .panel-icon { width: 35px; height: 35px; border-radius: 10px; }
+.accounts-dialog .auth-field input { min-height: 44px; }
+.credential-card { display: grid; gap: 10px; margin: 12px 0 8px; padding: 12px 14px; border: 1px solid #c5e2d3; border-radius: 12px; background: #edf8f0; }
+.credential-card dt { color: var(--muted); font-size: 12px; font-weight: 750; }
+.credential-card dd { margin: 3px 0 0; color: #134b3d; font-size: 17px; font-weight: 750; overflow-wrap: anywhere; user-select: all; }
+.reset-credential { margin-top: 10px; }
 .plan-executor-list { border: 1px solid var(--border); border-radius: 10px; margin: 0; padding: 6px 10px 9px; }
 .plan-executor-list legend { padding: 0 4px; font-size: 14px; font-weight: 750; }
 #plan-executor-options { display: grid; gap: 1px; max-height: 145px; overflow-y: auto; }
@@ -355,10 +374,14 @@ dialog::backdrop { background: #0b172999; }
 .plan-results span { color: var(--muted); font-size: 13px; }
 .executor-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; border-bottom: 1px solid var(--border); padding-bottom: 7px; }
 .executor-list-heading h3 { display: flex; align-items: center; gap: 5px; flex: none; font-size: 14px; }
+#manage-executor-add { display: flex; align-items: center; gap: 4px; text-align: right; }
 .managed-executor-list { display: grid; gap: 6px; margin: 8px 0; padding: 0; list-style: none; max-height: min(45dvh, 350px); overflow-y: auto; }
 .managed-executor-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; padding: 7px 9px; border: 1px solid #e9ece6; border-radius: 9px; }
 .managed-executor-list strong { overflow-wrap: anywhere; font-size: 14px; }
-.managed-executor-list li > div { display: flex; flex: none; }
+.managed-executor-list .executor-identity { display: grid; align-items: center; justify-items: start; gap: 2px; min-width: 0; }
+.executor-login { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.credential-mode { margin-top: 3px; border-radius: 12px; padding: 2px 6px; background: #e3f2e9; color: #28584c; font-size: 11px; font-weight: 750; }
+.managed-executor-list .executor-row-actions { display: flex; flex: none; flex-wrap: wrap; justify-content: end; }
 .managed-executor-list li button { font-size: 12px; }
 .managed-executor-empty, .archive-note { color: var(--muted); font-size: 14px; line-height: 1.55; }
 .managed-executor-empty { padding: 5px 0 9px; }
@@ -465,8 +488,13 @@ dialog::backdrop { background: #0b172999; }
   .login-card h1 { margin-bottom: 17px; }
   input, select, textarea { font-size: 16px; }
 }
+@media (max-width: 450px) {
+  .workspace-actions .analytics-trigger { justify-content: center; width: 32px; min-height: 34px; padding: 4px; }
+  .workspace-actions .analytics-trigger-label { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+}
 @media (max-width: 360px) {
   .workspace-label, .header-rule { display: none; }
+  .workspace-actions .switch-button { justify-content: center; min-width: 30px; gap: 0; padding: 4px; font-size: 0; }
   .composer-toggle-button { padding-inline: 7px; }
   .composer-toggle-button .ui-icon { display: none; }
 }

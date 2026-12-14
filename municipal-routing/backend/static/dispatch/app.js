@@ -28,6 +28,7 @@ const state = {
   inspectionLayer: null,
   points: [],
   executors: [],
+  executorRevision: 0,
   tasks: [],
   inspectedTask: null,
   roadLoading: false,
@@ -440,14 +441,18 @@ function renderExecutors(preferred) {
 
 async function refreshExecutors() {
   const generation = state.sessionGeneration;
+  const revision = state.executorRevision;
   try {
     const { executors = [] } = await request("/api/dispatch/executors");
-    if (state.sessionGeneration !== generation) return;
+    if (state.sessionGeneration !== generation || state.executorRevision !== revision) return;
     state.executors = executors;
     renderExecutors();
     if (!byId("manage-executor-overview").hidden) renderManagedExecutors();
   } catch (error) {
-    if (state.sessionGeneration === generation) message(byId("task-message"), error.message, true);
+    if (state.sessionGeneration === generation && state.executorRevision === revision) {
+      const id = byId("manage-executor-dialog").open ? "manage-executor-message" : "task-message";
+      message(byId(id), error.message, true);
+    }
   }
 }
 
@@ -564,19 +569,57 @@ async function activate() {
   await refreshExecutors();
 }
 
+function revealPassword(control, visible) {
+  byId(control.dataset.reveal).type = visible ? "text" : "password";
+  control.dataset.visible = String(visible);
+  const label = visible ? "Скрыть пароль" : "Показать пароль";
+  control.setAttribute("aria-label", label);
+  control.title = label;
+}
+
+for (const control of document.querySelectorAll("[data-reveal]")) {
+  control.setAttribute("aria-controls", control.dataset.reveal);
+  control.addEventListener("click", () => revealPassword(control, control.dataset.visible !== "true"));
+}
+
+function hidePasswords(form) {
+  for (const toggle of form.querySelectorAll("[data-reveal]")) revealPassword(toggle, false);
+}
+
+function accountUsername(input, feedback, required) {
+  const username = input.value.trim();
+  if ((!username && !required) || /^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$/.test(username)) return username;
+  message(feedback, "Введите логин из 3–64 символов. Начните с латинской буквы или цифры.", true);
+  input.focus();
+  return null;
+}
+
 byId("login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  const form = event.currentTarget;
   const submit = event.submitter;
+  const feedback = byId("login-message");
+  const username = accountUsername(byId("dispatcher-username"), feedback, false);
+  if (username === null) return;
   submit.disabled = true;
+  form.setAttribute("aria-busy", "true");
+  message(feedback, "Входим…");
   try {
-    await request("/api/dispatch/login", { password: byId("password").value });
-    byId("login-form").reset();
-    message(byId("login-message"), "");
+    await request("/api/dispatch/login", { password: byId("password").value, ...(username && { username }) });
+    form.reset();
+    hidePasswords(form);
+    message(feedback, "");
     await activate();
   } catch (error) {
-    message(byId("login-message"), error.message, true);
+    const label = {
+      401: "Проверьте логин и пароль диспетчера.",
+      403: "Вход доступен с адреса диспетчерской. Откройте страницу напрямую.",
+      429: "Слишком много попыток. Повторите вход через несколько минут.",
+    }[error.status];
+    message(feedback, label ?? error.message, true);
   } finally {
     submit.disabled = false;
+    form.removeAttribute("aria-busy");
   }
 });
 
@@ -632,14 +675,36 @@ byId("show-tasks").addEventListener("click", () => openView("tasks"));
 byId("refresh-tasks").addEventListener("click", refreshTasks);
 
 function openExecutorForm() {
-  byId("executor-form").reset();
-  byId("executor-form").hidden = false;
+  const form = byId("executor-form");
+  form.reset();
+  hidePasswords(form);
+  form.hidden = false;
+  byId("executor-heading").textContent = "Добавить исполнителя";
   byId("executor-result").hidden = true;
-  byId("executor-code").textContent = "";
-  message(byId("copy-code-message"), "");
+  message(byId("copy-password-message"), "");
   message(byId("executor-message"), "");
   byId("executor-dialog").showModal();
   byId("executor-name").focus();
+}
+
+function showExecutorCredentials(executor, temporaryPassword, reset = false) {
+  const form = byId("executor-form");
+  form.reset();
+  hidePasswords(form);
+  form.hidden = true;
+  byId("executor-result").hidden = false;
+  byId("executor-heading").textContent = reset ? "Пароль сброшен" : "Учётная запись создана";
+  byId("executor-issued-username").textContent = executor.username;
+  byId("executor-issued-password").textContent = temporaryPassword || "";
+  byId("temporary-password-row").hidden = !temporaryPassword;
+  byId("copy-executor-password").hidden = !temporaryPassword;
+  byId("executor-result-message").textContent = temporaryPassword
+    ? "Передайте логин и пароль исполнителю. Пароль можно посмотреть только сейчас."
+    : "Исполнитель может войти в RoadMap с указанным логином и паролем.";
+  message(byId("copy-password-message"), "");
+  const dialog = byId("executor-dialog");
+  if (!dialog.open) dialog.showModal();
+  byId(temporaryPassword ? "copy-executor-password" : "done-executor").focus();
 }
 
 byId("open-executor").addEventListener("click", openExecutorForm);
@@ -650,50 +715,58 @@ for (const id of ["close-executor", "done-executor"]) {
 byId("executor-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const name = byId("executor-name").value.trim();
+  const feedback = byId("executor-message");
   if (!name) {
-    message(byId("executor-message"), "Введите имя исполнителя.", true);
+    message(feedback, "Введите имя исполнителя.", true);
     return;
   }
+  const username = accountUsername(byId("executor-username"), feedback, true);
+  if (username === null) return;
+  const password = byId("executor-password").value;
   const submit = event.submitter;
   const close = byId("close-executor");
   submit.disabled = true;
   close.disabled = true;
   try {
-    const { executor, code } = await request("/api/dispatch/executors", { name });
+    const { executor, temporary_password } = await request("/api/dispatch/executors", { name, username, ...(password && { password }) });
+    state.executorRevision++;
     state.executors.push(executor);
     renderExecutors(executor.id);
     renderManagedExecutors();
     clearPlan();
-    byId("executor-form").hidden = true;
-    byId("executor-result").hidden = false;
-    byId("executor-code").textContent = code;
-    byId("done-executor").focus();
+    showExecutorCredentials(executor, temporary_password);
   } catch (error) {
-    message(byId("executor-message"), error.message, true);
+    message(feedback, error.status === 409 ? "Этот логин уже занят." : error.message, true);
   } finally {
     submit.disabled = false;
     close.disabled = false;
   }
 });
 
-byId("copy-executor-code").addEventListener("click", async () => {
-  const code = byId("executor-code");
+byId("copy-executor-password").addEventListener("click", async () => {
+  const code = byId("executor-issued-password");
+  if (!code.textContent) return;
   try {
     await navigator.clipboard.writeText(code.textContent);
-    message(byId("copy-code-message"), "Код скопирован.");
+    if (code.textContent) message(byId("copy-password-message"), "Пароль скопирован.");
   } catch {
+    if (!code.textContent) return;
     const selection = window.getSelection();
     const range = document.createRange();
     range.selectNodeContents(code);
     selection.removeAllRanges();
     selection.addRange(range);
-    message(byId("copy-code-message"), "Код выделен. Скопируйте его вручную.");
+    message(byId("copy-password-message"), "Пароль выделен. Скопируйте его вручную.");
   }
 });
 
 byId("executor-dialog").addEventListener("close", () => {
-  byId("executor-code").textContent = "";
-  message(byId("copy-code-message"), "");
+  const form = byId("executor-form");
+  form.reset();
+  hidePasswords(form);
+  byId("executor-issued-password").textContent = "";
+  byId("executor-issued-username").textContent = "";
+  message(byId("copy-password-message"), "");
 });
 byId("executor-dialog").addEventListener("cancel", (event) => {
   if (byId("close-executor").disabled) event.preventDefault();
@@ -706,15 +779,25 @@ function renderManagedExecutors() {
   byId("managed-executor-empty").hidden = state.executors.length !== 0;
   for (const executor of state.executors) {
     const row = document.createElement("li");
+    const identity = document.createElement("div");
+    identity.className = "executor-identity";
     const name = document.createElement("strong");
     name.textContent = executor.name;
+    const login = document.createElement("span");
+    login.className = "executor-login";
+    login.textContent = executor.username || "Логин не задан";
+    const mode = document.createElement("span");
+    mode.className = "credential-mode";
+    mode.textContent = executor.credential_mode === "password" ? "По паролю" : "По коду";
+    identity.append(name, login, mode);
     const controls = document.createElement("div");
+    controls.className = "executor-row-actions";
     const rename = button("Изменить", "text-button", () => openExecutorAction("rename", executor));
     rename.setAttribute("aria-label", `Изменить: ${executor.name}`);
     const archive = button("Удалить", "text-button remove-executor", () => openExecutorAction("archive", executor));
     archive.setAttribute("aria-label", `Удалить: ${executor.name}`);
     controls.append(rename, archive);
-    row.append(name, controls);
+    row.append(identity, controls);
     list.appendChild(row);
   }
 }
@@ -724,6 +807,10 @@ function showExecutorOverview() {
   state.needsReplacement = false;
   byId("manage-executor-overview").hidden = false;
   byId("rename-executor-form").hidden = true;
+  byId("reset-executor-form").hidden = true;
+  byId("rename-executor-form").reset();
+  hidePasswords(byId("rename-executor-form"));
+  byId("manage-executor-heading").textContent = "Исполнители";
   byId("archive-executor-form").hidden = true;
   renderManagedExecutors();
 }
@@ -734,10 +821,13 @@ function openExecutorAction(action, executor) {
   message(byId("manage-executor-message"), "");
   if (action === "rename") {
     byId("rename-executor-form").hidden = false;
+    byId("manage-executor-heading").textContent = "Учётная запись исполнителя";
     byId("renamed-executor").value = executor.name;
+    byId("edited-executor-username").value = executor.username || "";
     byId("renamed-executor").focus();
     return;
   }
+  byId("manage-executor-heading").textContent = "Отзыв доступа";
   byId("archive-executor-form").hidden = false;
   byId("replacement-controls").hidden = true;
   byId("executor-replacement").required = false;
@@ -765,7 +855,7 @@ function showReplacement(count) {
 function setExecutorBusy(busy) {
   state.savingExecutor = busy;
   const dialog = byId("manage-executor-dialog");
-  for (const control of dialog.querySelectorAll(".dialog-actions button, #renamed-executor, #executor-replacement, #close-executor-manager")) {
+  for (const control of dialog.querySelectorAll("form button, form input, form select, #close-executor-manager")) {
     control.disabled = busy;
   }
   if (!busy && state.needsReplacement && !byId("executor-replacement").value) {
@@ -779,10 +869,12 @@ async function changeExecutor(method, payload) {
   const id = state.managedExecutor.id;
   const route = `/api/dispatch/executors/${id}`;
   const archiving = method === "DELETE";
+  const resetting = payload.reset_password === true;
   const feedback = byId("manage-executor-message");
-  message(feedback, archiving ? "Закрываем доступ…" : "Сохраняем изменения…");
+  message(feedback, archiving ? "Закрываем доступ…" : resetting ? "Сбрасываем пароль…" : "Сохраняем изменения…");
   try {
     const result = await request(route, payload, method);
+    state.executorRevision++;
     state.executors = archiving
       ? state.executors.filter((executor) => executor.id !== id)
       : state.executors.map((executor) => executor.id === id ? result.executor : executor);
@@ -790,15 +882,16 @@ async function changeExecutor(method, payload) {
     clearPlan();
     showExecutorOverview();
     const reassigned = result.reassigned_count ? ` Передано заданий: ${result.reassigned_count}.` : "";
-    message(feedback, archiving ? `Доступ закрыт.${reassigned}` : "Имя исполнителя обновлено.");
+    message(feedback, archiving ? `Доступ закрыт.${reassigned}` : "Учётная запись обновлена.");
     byId("manage-executor-add").focus();
     refreshTasks();
+    if (resetting) showExecutorCredentials(result.executor, result.temporary_password, true);
   } catch (error) {
     if (archiving && error.status === 409 && Number.isInteger(error.data?.unfinished_count)) {
       message(feedback, "");
       showReplacement(error.data.unfinished_count);
     } else {
-      message(feedback, error.message, true);
+      message(feedback, !archiving && error.status === 409 ? "Этот логин уже занят." : error.message, true);
     }
   } finally {
     setExecutorBusy(false);
@@ -814,6 +907,7 @@ byId("manage-executors").addEventListener("click", () => {
   refreshExecutors();
 });
 byId("close-executor-manager").addEventListener("click", () => byId("manage-executor-dialog").close());
+byId("manage-executor-dialog").addEventListener("close", showExecutorOverview);
 byId("manage-executor-dialog").addEventListener("cancel", (event) => {
   if (state.savingExecutor) event.preventDefault();
 });
@@ -827,8 +921,37 @@ for (const cancel of document.querySelectorAll("[data-management-cancel]")) {
 byId("rename-executor-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const name = byId("renamed-executor").value.trim();
-  if (name) changeExecutor("PATCH", { name });
-  else message(byId("manage-executor-message"), "Введите имя исполнителя.", true);
+  const feedback = byId("manage-executor-message");
+  if (!name) {
+    message(feedback, "Введите имя исполнителя.", true);
+    return;
+  }
+  const password = byId("edited-executor-password").value;
+  const username = accountUsername(byId("edited-executor-username"), feedback, Boolean(password || state.managedExecutor.username));
+  if (username === null) return;
+  changeExecutor("PATCH", { name, ...(username && { username }), ...(password && { password }) });
+});
+byId("open-executor-reset").addEventListener("click", () => {
+  const feedback = byId("manage-executor-message");
+  const username = accountUsername(byId("edited-executor-username"), feedback, true);
+  if (username === null) return;
+  byId("reset-executor-note").textContent = `Выдать временный пароль для «${username}»? Прежний пароль или код перестанет работать, открытые сеансы завершатся.`;
+  byId("rename-executor-form").hidden = true;
+  byId("reset-executor-form").hidden = false;
+  byId("manage-executor-heading").textContent = "Сброс пароля";
+  message(feedback, "");
+  byId("cancel-executor-reset").focus();
+});
+byId("cancel-executor-reset").addEventListener("click", () => {
+  byId("reset-executor-form").hidden = true;
+  byId("rename-executor-form").hidden = false;
+  byId("manage-executor-heading").textContent = "Учётная запись исполнителя";
+  message(byId("manage-executor-message"), "");
+  byId("open-executor-reset").focus();
+});
+byId("reset-executor-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  changeExecutor("PATCH", { username: byId("edited-executor-username").value.trim(), reset_password: true });
 });
 byId("archive-executor-form").addEventListener("submit", (event) => {
   event.preventDefault();

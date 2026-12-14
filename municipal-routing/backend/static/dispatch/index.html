@@ -37,10 +37,21 @@
     <div class="login-pane">
       <section class="login-card" aria-labelledby="login-heading">
         <span class="login-mark brand-mark" aria-hidden="true"></span>
-        <h1 id="login-heading">Вход для диспетчера</h1>
+        <h1 id="login-heading">Вход в диспетчерскую</h1>
         <form id="login-form">
-          <label for="password">Пароль</label>
-          <input id="password" type="password" autocomplete="current-password" required>
+          <div class="auth-field">
+            <label for="dispatcher-username">Логин диспетчера</label>
+            <input id="dispatcher-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false"
+              maxlength="64" placeholder="dispatcher" aria-describedby="dispatcher-username-help">
+            <p class="auth-hint" id="dispatcher-username-help">Оставьте пустым для входа с логином по умолчанию.</p>
+          </div>
+          <div class="auth-field">
+            <label for="password">Пароль</label>
+            <div class="password-field">
+              <input id="password" name="password" type="password" autocomplete="current-password" required>
+              <button class="password-reveal" data-reveal="password" type="button" aria-label="Показать пароль" title="Показать пароль"><span class="eye-icon" aria-hidden="true"></span></button>
+            </div>
+          </div>
           <button class="primary" type="submit">Войти <span aria-hidden="true">→</span></button>
           <p class="feedback" id="login-message" role="status"></p>
         </form>
@@ -169,29 +180,55 @@
     </div>
   </main>
 
-  <dialog id="executor-dialog" aria-labelledby="executor-heading">
+  <dialog class="accounts-dialog" id="executor-dialog" aria-labelledby="executor-heading">
     <div class="dialog-header">
-      <h2 id="executor-heading">Добавить исполнителя</h2>
+      <div class="account-dialog-title">
+        <span class="panel-icon"><span class="ui-icon icon-people" aria-hidden="true"></span></span>
+        <h2 id="executor-heading">Добавить исполнителя</h2>
+      </div>
       <button id="close-executor" class="icon-button" type="button" aria-label="Закрыть">×</button>
     </div>
     <form id="executor-form">
-      <label for="executor-name">Имя или название бригады</label>
-      <input id="executor-name" type="text" maxlength="100" required>
-      <button class="primary" type="submit">Создать исполнителя</button>
+      <div class="auth-field">
+        <label for="executor-name">Имя или название бригады</label>
+        <input id="executor-name" type="text" maxlength="100" placeholder="Например, Бригада №2" required>
+      </div>
+      <div class="auth-field">
+        <label for="executor-username">Логин в RoadMap</label>
+        <input id="executor-username" name="username" autocomplete="off" autocapitalize="none" spellcheck="false"
+          maxlength="64" placeholder="brigada-2" aria-describedby="create-username-help" required>
+        <p class="auth-hint" id="create-username-help">От 3 до 64 символов. Латинские буквы, цифры, точка, дефис или подчёркивание.</p>
+      </div>
+      <div class="auth-field">
+        <label for="executor-password">Пароль</label>
+        <div class="password-field">
+          <input id="executor-password" name="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="128"
+            aria-describedby="create-password-help">
+          <button class="password-reveal" data-reveal="executor-password" type="button" aria-label="Показать пароль" title="Показать пароль"><span class="eye-icon" aria-hidden="true"></span></button>
+        </div>
+        <p class="auth-hint" id="create-password-help">Минимум 8 символов. Оставьте пустым, чтобы создать временный пароль.</p>
+      </div>
+      <button class="primary" type="submit">Создать учётную запись</button>
       <p class="feedback" id="executor-message" role="status"></p>
     </form>
     <div id="executor-result" hidden>
-      <p>Передайте этот код исполнителю для входа. Сохраните код сейчас.</p>
-      <p><code class="entry-code" id="executor-code"></code></p>
-      <button class="secondary" id="copy-executor-code" type="button">Скопировать код</button>
-      <p class="feedback" id="copy-code-message" role="status"></p>
+      <p id="executor-result-message"></p>
+      <dl class="credential-card">
+        <div><dt>Логин</dt><dd><code id="executor-issued-username"></code></dd></div>
+        <div id="temporary-password-row" hidden><dt>Временный пароль</dt><dd><code id="executor-issued-password"></code></dd></div>
+      </dl>
+      <button class="secondary" id="copy-executor-password" type="button" hidden>Скопировать пароль</button>
+      <p class="feedback" id="copy-password-message" role="status"></p>
       <button class="primary" id="done-executor" type="button">Готово</button>
     </div>
   </dialog>
 
-  <dialog id="manage-executor-dialog" aria-labelledby="manage-executor-heading">
+  <dialog class="accounts-dialog" id="manage-executor-dialog" aria-labelledby="manage-executor-heading">
     <div class="dialog-header">
-      <h2 id="manage-executor-heading">Исполнители</h2>
+      <div class="account-dialog-title">
+        <span class="panel-icon"><span class="ui-icon icon-people" aria-hidden="true"></span></span>
+        <h2 id="manage-executor-heading">Исполнители</h2>
+      </div>
       <button id="close-executor-manager" class="icon-button" type="button" aria-label="Закрыть">×</button>
     </div>
     <div id="manage-executor-overview">
@@ -203,11 +240,36 @@
       <p class="managed-executor-empty" id="managed-executor-empty">Добавьте исполнителя, чтобы он мог получать задания.</p>
     </div>
     <form id="rename-executor-form" hidden>
-      <label for="renamed-executor">Имя или название бригады</label>
-      <input id="renamed-executor" type="text" maxlength="100" required>
+      <div class="auth-field">
+        <label for="renamed-executor">Имя или название бригады</label>
+        <input id="renamed-executor" type="text" maxlength="100" required>
+      </div>
+      <div class="auth-field">
+        <label for="edited-executor-username">Логин в RoadMap</label>
+        <input id="edited-executor-username" name="username" autocomplete="off" autocapitalize="none" spellcheck="false"
+          maxlength="64" aria-describedby="edit-username-help">
+        <p class="auth-hint" id="edit-username-help">От 3 до 64 символов. Латинские буквы, цифры, точка, дефис или подчёркивание.</p>
+      </div>
+      <div class="auth-field">
+        <label for="edited-executor-password">Новый пароль <span class="optional">необязательно</span></label>
+        <div class="password-field">
+          <input id="edited-executor-password" name="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="128"
+            aria-describedby="edit-password-help">
+          <button class="password-reveal" data-reveal="edited-executor-password" type="button" aria-label="Показать пароль" title="Показать пароль"><span class="eye-icon" aria-hidden="true"></span></button>
+        </div>
+        <p class="auth-hint" id="edit-password-help">Смена пароля завершает открытые сеансы исполнителя.</p>
+      </div>
+      <button class="text-button reset-credential" id="open-executor-reset" type="button">Выдать временный пароль</button>
       <div class="dialog-actions">
         <button data-management-cancel type="button">Назад</button>
         <button class="primary" type="submit">Сохранить</button>
+      </div>
+    </form>
+    <form id="reset-executor-form" hidden>
+      <p class="archive-note" id="reset-executor-note"></p>
+      <div class="dialog-actions">
+        <button id="cancel-executor-reset" type="button">Назад</button>
+        <button class="primary" type="submit">Сбросить пароль</button>
       </div>
     </form>
     <form id="archive-executor-form" hidden>
