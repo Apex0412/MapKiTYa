@@ -17,9 +17,27 @@
   };
   const workOrder = { in_progress: 0, assigned: 1, completed: 2 };
   const timeFormat = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
+  const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2, roundingMode: "floor" });
   const names = new Intl.Collator("ru");
+  const distribution = element("div", "analytics-distribution");
+  distribution.setAttribute("aria-hidden", "true");
+  const directory = element("div", "analytics-directory");
+  const directoryTitle = element("h3", "analytics-directory-title", "Исполнители");
+  directoryTitle.setAttribute("aria-live", "polite");
+  const search = element("label", "analytics-search");
+  const searchField = element("input");
+  searchField.type = "search";
+  searchField.placeholder = "Найти исполнителя";
+  searchField.autocomplete = "off";
+  search.append(element("span", "accessible-only", "Найти исполнителя"), searchField);
+  directory.append(directoryTitle, search);
+  content.insertBefore(distribution, executorsList);
+  content.insertBefore(directory, executorsList);
+
+  const disclosureStates = new Map();
   let activeRequest;
   let refreshTimer;
+  let activeAnalytics;
   let renderedSnapshot = null;
 
   function element(tag, className, text) {
@@ -37,9 +55,13 @@
 
   function clearData() {
     renderedSnapshot = null;
+    activeAnalytics = null;
+    disclosureStates.clear();
+    searchField.value = "";
     content.hidden = true;
     timestamp.hidden = true;
     totalsList.replaceChildren();
+    distribution.replaceChildren();
     executorsList.replaceChildren();
   }
 
@@ -68,9 +90,8 @@
         id: task.id,
         title: task.title || "Задание",
         status: task.status,
-        percent: Number.isFinite(task.progress_percent)
-          ? Math.round(Math.min(100, Math.max(0, task.progress_percent)))
-          : null,
+        percent: Number.isFinite(task.progress_percent) &&
+          task.progress_percent >= 0 && task.progress_percent <= 100 ? task.progress_percent : null,
       });
     }
     const orderedGroups = [...groups.values()];
@@ -100,7 +121,9 @@
     bar.max = 100;
     bar.value = task.percent;
     bar.setAttribute("aria-label", "Покрытие по GPS: " + task.title);
-    const percent = element("span", "analytics-percent", task.percent + "%");
+    const displayPercent = numberFormat.format(task.percent) + "%";
+    bar.setAttribute("aria-valuetext", displayPercent);
+    const percent = element("span", "analytics-percent", displayPercent);
     percent.setAttribute("aria-hidden", "true");
     progressLine.append(bar, percent);
     row.append(progressLine);
@@ -111,54 +134,105 @@
     const snapshot = JSON.stringify(analytics);
     if (snapshot === renderedSnapshot) return;
     renderedSnapshot = snapshot;
-
-    const groupStates = new Map([...executorsList.querySelectorAll("details")]
-      .map((group) => [group.dataset.executorId, group.open]));
-    const focusedGroupId = document.activeElement?.closest("summary")?.parentElement.dataset.executorId;
+    activeAnalytics = analytics;
     const totals = document.createDocumentFragment();
+    const segments = document.createDocumentFragment();
     for (const [key, label] of Object.entries(statuses)) {
+      const count = analytics.totals[key];
       const metric = element("div", "analytics-metric");
       metric.dataset.status = key;
-      metric.append(element("dt", null, label), element("dd", null, analytics.totals[key]));
+      metric.append(element("dt", null, label), element("dd", null, numberFormat.format(count)));
       totals.append(metric);
-    }
 
-    const cards = document.createDocumentFragment();
-    let focusedSummary;
-    for (const group of analytics.groups) {
-      const details = element("details", "analytics-executor");
-      details.dataset.executorId = group.id;
-      details.open = groupStates.get(group.id) ??
-        (analytics.groups.length === 1 || group.counts.in_progress + group.counts.assigned > 0);
-      const summary = element("summary");
-      if (group.id === focusedGroupId) focusedSummary = summary;
-      const info = element("span", "analytics-executor-main");
-      const counts = element("span", "analytics-counts");
-      for (const [key, label] of Object.entries(statuses)) {
-        const item = element("span");
-        item.append(element("strong", null, group.counts[key]), document.createTextNode(" " + label));
-        counts.append(item);
+      if (count > 0) {
+        const segment = element("span");
+        segment.dataset.status = key;
+        segment.style.flexGrow = String(count);
+        segments.append(segment);
       }
-      info.append(element("span", "analytics-person-name", group.name), counts);
-      summary.append(info);
-      details.append(summary);
-
-      if (group.tasks.length) {
-        const rows = element("ul", "analytics-task-list");
-        for (const task of group.tasks) rows.append(renderTask(task));
-        details.append(rows);
-      } else {
-        details.append(element("p", "analytics-empty", "Заданий пока нет."));
-      }
-      cards.append(details);
-    }
-    if (!analytics.groups.length) {
-      cards.append(element("p", "analytics-empty", "Исполнителей пока нет."));
     }
     totalsList.replaceChildren(totals);
-    executorsList.replaceChildren(cards);
+    distribution.replaceChildren(segments);
+    distribution.hidden = !distribution.childElementCount;
     content.hidden = false;
+    renderExecutors();
+  }
+
+  function renderExecutors() {
+    if (!activeAnalytics) return;
+    const { groups } = activeAnalytics;
+    for (const disclosure of executorsList.querySelectorAll("details")) {
+      disclosureStates.set(disclosure.dataset.executorId, disclosure.open);
+    }
+    const focusedGroupId = document.activeElement?.closest("summary")?.parentElement.dataset.executorId;
+    const query = searchField.value.toLocaleLowerCase("ru").trim().replaceAll("ё", "е");
+    const matches = groups.filter((group) => group.name.toLocaleLowerCase("ru").replaceAll("ё", "е").includes(query));
+    directory.hidden = !groups.length;
+    search.hidden = groups.length < 2 && !query;
+    const count = numberFormat.format(groups.length);
+    const heading = query ? "Исполнители · " + numberFormat.format(matches.length) + " из " + count :
+      "Исполнители · " + count;
+    if (directoryTitle.textContent !== heading) directoryTitle.textContent = heading;
+    const cards = document.createDocumentFragment();
+    let focusedSummary;
+    for (const group of matches) {
+      const card = renderExecutor(group, groups.length);
+      if (group.id === focusedGroupId) focusedSummary = card.querySelector("summary");
+      cards.append(card);
+    }
+    if (!matches.length) {
+      const empty = element("div", "analytics-empty");
+      empty.append(
+        element("p", "analytics-empty-title", query ? "Нет совпадений" : "Исполнителей пока нет."),
+        element("p", "analytics-missing-copy", query
+          ? "По этому имени ничего не найдено."
+          : "Когда вы добавите исполнителей и выдадите задания, здесь появится ход работ."),
+      );
+      if (query) {
+        const clear = element("button", "analytics-empty-reset", "Очистить поиск");
+        clear.type = "button";
+        clear.addEventListener("click", () => {
+          searchField.value = "";
+          renderExecutors();
+          searchField.focus();
+        });
+        empty.append(clear);
+      }
+      cards.append(empty);
+    }
+    executorsList.replaceChildren(cards);
     focusedSummary?.focus({ preventScroll: true });
+  }
+
+  function renderExecutor(group, groupCount) {
+    const hasTasks = group.tasks.length > 0;
+    const card = element(hasTasks ? "details" : "article", "analytics-executor");
+    card.dataset.executorId = group.id;
+    const summary = element(hasTasks ? "summary" : "div", "analytics-executor-heading");
+    const info = element("span", "analytics-executor-main");
+    info.append(element("span", "analytics-person-name", group.name));
+    if (!hasTasks) {
+      info.append(element("span", "analytics-no-progress", "Заданий пока нет."));
+      summary.append(info);
+      card.append(summary);
+      return card;
+    }
+
+    card.open = disclosureStates.get(group.id) ??
+      (groupCount === 1 || group.counts.in_progress + group.counts.assigned > 0);
+    const counts = element("span", "analytics-counts");
+    for (const [key, label] of Object.entries(statuses)) {
+      const item = element("span", "analytics-count");
+      item.dataset.status = key;
+      item.append(element("strong", null, numberFormat.format(group.counts[key])), document.createTextNode(" " + label.toLocaleLowerCase("ru")));
+      counts.append(item);
+    }
+    info.append(counts);
+    summary.append(info);
+    const rows = element("ul", "analytics-task-list");
+    for (const task of group.tasks) rows.append(renderTask(task));
+    card.append(summary, rows);
+    return card;
   }
 
   async function getList(resource, signal) {
@@ -223,6 +297,7 @@
   });
   byId("close-analytics").addEventListener("click", () => dialog.close());
   refreshButton.addEventListener("click", refresh);
+  searchField.addEventListener("input", renderExecutors);
   dialog.addEventListener("close", () => {
     window.clearTimeout(refreshTimer);
     activeRequest?.abort();

@@ -32,6 +32,10 @@ To test from another device on a trusted local network, bind `FLASK_HOST` to the
 3. Find the area of work on the map. Zoom to a neighborhood and load roads for the visible area. Select road segments, draw work lines, or combine the two methods. Use the time estimate to review work, travel between sections, and the total.
 4. Enter a title and field instructions. Turn on **Round trip** when the worker should retrace the outbound route, then choose the worker and issue the assignment. The worker receives the work lines, the round-trip setting, and the task details.
 
+Search for a street by name after loading roads. Choosing a result zooms to the matching sections and briefly highlights them. The selection stays unchanged. On desktop, collapse the assignment panel with its chevron to free up the map while keeping the draft.
+
+Use **Enter** or **Space** on a focused road to toggle its selection. In drawing mode, focus the map and press **Enter** to add a point at the center, **Shift+Enter** to finish, **Backspace** or **Delete** to undo the last point, or **Esc** to cancel.
+
 Open **Workers** from the dispatcher header to add workers, edit their accounts, reset passwords, or remove access. To manage accounts on Android, choose **Dispatcher** on the RoadMap sign-in screen and use the same dispatcher credentials. Resetting a worker's password ends their existing sessions and preserves their task history. Removal also preserves completed work. If the worker still has open tasks, choose an active replacement to reissue those tasks in the same operation.
 
 Usernames are case-insensitive. Use 3–64 characters from ASCII letters, digits, periods, underscores, and hyphens, starting with a letter or digit. Passwords are 8–128 characters.
@@ -40,7 +44,7 @@ For automatic distribution, select the workers and review the proposed groups be
 
 The estimate starts at the first work line and follows the selection order. OSRM estimates travel between sections and supplies driving times where its route closely follows a work line. Other work lines use the configured working speed (`MAPKITYA_WORK_SPEED_KMH`, 8 km/h by default). A round trip counts both traversals. Set `OSRM_BASE_URL` to choose the OSRM provider. If a required connection is unavailable, retry when the provider can reach it.
 
-Open **Analytics** to review assigned, in-progress, and completed task counts by executor, along with the GPS work coverage for each task. Completion status and measured coverage can differ. For example, a completed task can show less than 100% coverage.
+Open **Analytics** to review assigned, in-progress, and completed task counts by executor, along with the GPS work coverage for each task. When several executors are listed, use the search box to filter by name. Completion status and measured coverage can differ. For example, a completed task can show less than 100% coverage.
 
 Road selection loads OpenStreetMap data for the visible area, up to 3 km per side. Zoom in if the area is too large or the result is cut off. Drawing remains available if the road-data service is busy. Set `DISPATCH_OVERPASS_URL` to use a different Overpass endpoint. Set `DISPATCH_ROADS_SNAPSHOT` to a local OpenStreetMap GeoJSON file containing a `FeatureCollection`, its WGS84 `bbox`, and `LineString` road features. The site labels sections loaded from this snapshot.
 
@@ -50,7 +54,7 @@ Open the [worker portal](http://127.0.0.1:5000/worker/) using the server address
 
 Open **Profile** to edit your display name or credentials. Changing your username or password requires your current password. Workers who still sign in with a code can enter their current code, choose a username, and set a password in the profile. Setting a password replaces code sign-in. When you change your own password, the current session stays active and other sessions using the old credentials end.
 
-Open an assignment to see the instructions, work lines, and current status. The portal lets workers start work, mark the return leg on a round trip, and complete the assignment. Use RoadMap on Android to build and follow the driving route.
+Open an assignment to see the instructions, work lines, and current status. The portal lets workers start work, mark the return leg on a round trip, and complete the assignment. Keep the portal open for live updates. Use RoadMap on Android to build and follow the driving route.
 
 ## RoadMap for Android
 
@@ -65,15 +69,19 @@ Swipe down on the gray handle at the top of the assignment sheet to collapse it 
 
 For a round trip, tap **Start return leg** after finishing the outbound task route. The app reverses the task geometry locally, including the connections between work sections. The return ends at the first work section. Tap **Complete work** after the last required leg. If a road match fails, the app keeps the assigned lines visible and offers a retry. Check the phone's internet connection and the MapKit key's driving route access if route requests keep failing.
 
-#### OpenStreetMap navigation in RoadMap
+### OpenStreetMap navigation in RoadMap
 
 Set `OSM_ROUTER_URL` in `app/local.properties` or as a Gradle property to the address of an OSRM driving service on a road graph covering your work area. The endpoint must be reachable from the phone. A release build uses HTTPS. The Android debug build also works with a router on a trusted local network or behind `adb reverse`.
 
-Open an active job and tap **Navigation** on the map. RoadMap requests driving paths and maneuvers from the configured router, shows the next turn and the remaining distance, and uses Android's installed Russian text-to-speech engine for spoken prompts. A sustained departure from the route triggers a new connection to the current work leg. The remaining work lines retain their order. RoadMap keeps the outbound work geometry for a round trip and displays any section the router cannot verify or drive in reverse. The route from the worker's current position is temporary and is outside the GPS work percentage. The navigator credits [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+Open an active assignment and tap **Navigation** in the assignment sheet. The screen shows the next turn, the street name when available, current speed, remaining travel time and distance, and an estimated arrival for a complete route. **Follow** turns the map with the driving heading when available. **Overview** shows the route north-up. Spoken prompts use Android's installed Russian text-to-speech engine.
 
-Keep RoadMap visible during active work to record GPS coverage. The app counts travel along assigned work lines. It counts repeated coverage on the same leg once. For a round trip, the outbound and return legs are measured separately and each contributes half of the total percentage. RoadMap shares the phone's current position with the Yandex MapKit SDK to calculate the approach. For GPS progress, it syncs only the derived work-coverage ranges to the MapKiTYa server.
+A gray arrow marks a proposed start while GPS accuracy is low, or the last known position if a live fix expires. The preview can use an approximate position for the approach. Live guidance starts with a fresh fix accurate to 30 meters or better. When the approach starts on a road away from the worker, the app previews the road entrance and displays the distance to it. The preview leaves route progress unchanged and pauses spoken prompts until the phone's position matches the route.
 
-The phone also needs a connection to the MapKiTYa server to receive assignments and sync status. Keep the portal or RoadMap open for live updates.
+RoadMap checks that driving legs join continuously. Guidance stops at the first unverified leg or connection, and the assigned work lines stay visible. The remaining-time estimate uses the travel time for each leg, including the unfinished portion of the current leg, up to the first gap. A sustained departure from the route triggers a new connection to the current work leg and preserves the order of the remaining work. On round trips, the router verifies that the work geometry and transfers can be driven in reverse. The navigator credits [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+
+The GPS work percentage measures travel along assigned work lines separately from navigation progress. Approaches and transfers are outside the measured work. Repeated coverage counts once per leg. On round trips, the outbound and return legs each contribute half of the total percentage. RoadMap sends only derived coverage ranges to the MapKiTYa server. The Yandex route preview and the OpenStreetMap navigator each send location coordinates to their respective routing services when requesting an approach.
+
+Keep RoadMap open with precise location enabled during active work. The app can reuse a verified work route. New approaches and reroutes require a reachable router, and loading new map tiles requires access to the tile service. Assignment updates and coverage synchronization require a reachable MapKiTYa server.
 
 For a phone connected by USB, enable and authorize USB debugging, set the debug build's `BACKEND_BASE_URL` to `http://127.0.0.1:5000/`, and run `adb reverse tcp:5000 tcp:5000` with the server running. You can also use `http://127.0.0.1:5000/worker/` in the phone's browser through the same USB connection. Use the same port in the app and the reverse command if you change `FLASK_PORT`.
 

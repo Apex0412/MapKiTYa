@@ -17,6 +17,13 @@ const apiMessages = {
   "Name must use at most 100 characters.": "Имя не может быть длиннее 100 символов.",
   "Enter name.": "Введите имя исполнителя.",
 };
+const roadStyle = { color: "#325785", weight: 5, opacity: .73, className: "road-segment" };
+const selectedRoadStyle = { color: "#2455ec", fillColor: "#527bfa", weight: 6, opacity: 1, fillOpacity: .2 };
+const issuedRoadStyle = { color: "#007f91", fillColor: "#06a7ab", weight: 6, opacity: 1, fillOpacity: .18, dashArray: "9 5" };
+const casingStyle = { color: "#fff", weight: 11, opacity: .96, fill: false };
+const drawingStyle = { pane: "dispatch-drawing", interactive: false, color: "#008792", weight: 4, fillColor: "#18b9ac", fillOpacity: .21 };
+const selectionRules = new Intl.PluralRules("ru");
+const defaultMapHelp = "Загрузите дороги для текущей области и нажмите на нужные участки.";
 const state = {
   map: null,
   mode: "select",
@@ -24,8 +31,15 @@ const state = {
   roads: null,
   selection: new Map(),
   selectionLayer: null,
+  selectionCasing: null,
   drawingLayer: null,
+  drawingPreview: null,
+  roadSearch: null,
+  roadHighlight: null,
+  roadHighlightCasing: null,
+  roadHighlightTimer: null,
   inspectionLayer: null,
+  inspectionCasing: null,
   points: [],
   executors: [],
   executorRevision: 0,
@@ -97,34 +111,48 @@ function initializeMap() {
     maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
   }).addTo(state.map);
-  state.map.createPane("dispatch-roads").style.zIndex = "410";
-  state.map.createPane("dispatch-selection").style.zIndex = "420";
-  state.map.createPane("dispatch-drawing").style.zIndex = "430";
-  state.map.createPane("dispatch-inspection").style.zIndex = "440";
+  for (const [name, order] of Object.entries({
+    "dispatch-roads": 410, "dispatch-found-casing": 413, "dispatch-found": 414,
+    "dispatch-selection-casing": 419, "dispatch-selection": 420,
+    "dispatch-drawing": 430, "dispatch-inspection-casing": 439, "dispatch-inspection": 440,
+  })) state.map.createPane(name).style.zIndex = order;
   state.roads = L.geoJSON(null, {
     pane: "dispatch-roads",
-    style: { color: "#23628b", weight: 5, opacity: .76, className: "road-segment" },
+    style: roadStyle,
     onEachFeature: bindRoad,
   }).addTo(state.map);
+  state.roadHighlightCasing = L.geoJSON(null, {
+    pane: "dispatch-found-casing", interactive: false,
+    style: { color: "#b6fff5", weight: 17, opacity: .91 },
+  }).addTo(state.map);
+  state.roadHighlight = L.geoJSON(null, {
+    pane: "dispatch-found", interactive: false,
+    style: { color: "#007d8c", weight: 8, opacity: 1 },
+  }).addTo(state.map);
+  state.selectionCasing = L.geoJSON(null, {
+    pane: "dispatch-selection-casing", interactive: false, style: casingStyle,
+  }).addTo(state.map);
   state.selectionLayer = L.geoJSON(null, {
-    pane: "dispatch-selection",
-    interactive: false,
-    style: { color: "#0e8c68", weight: 7, opacity: .95, fillOpacity: .2 },
+    pane: "dispatch-selection", interactive: false, style: selectedRoadStyle,
+  }).addTo(state.map);
+  state.drawingPreview = L.polyline([], {
+    ...drawingStyle, weight: 3, opacity: .72, dashArray: "5 7",
   }).addTo(state.map);
   state.drawingLayer = L.layerGroup().addTo(state.map);
+  state.inspectionCasing = L.geoJSON(null, {
+    pane: "dispatch-inspection-casing", interactive: false, style: casingStyle,
+    filter: (feature) => !["Point", "MultiPoint"].includes(feature.geometry?.type),
+  }).addTo(state.map);
   state.inspectionLayer = L.geoJSON(null, {
-    pane: "dispatch-inspection",
-    interactive: false,
-    style: { color: "#763aaf", weight: 6, opacity: .96, fillOpacity: .2 },
+    pane: "dispatch-inspection", interactive: false, style: issuedRoadStyle,
   }).addTo(state.map);
   state.map.on("click", (event) => {
     if (state.view === "compose" && state.mode !== "select") addPoint(event.latlng);
   });
-  byId("map").addEventListener("keydown", (event) => {
-    if (event.target !== byId("map") || event.key !== "Enter" || state.mode === "select" || state.view !== "compose") return;
-    event.preventDefault();
-    addPoint(state.map.getCenter());
-  });
+  state.map.on("mousemove", (event) => updateDrawingPreview(event.latlng));
+  state.map.on("mouseout", () => updateDrawingPreview());
+  state.roadSearch = createRoadSearch();
+  byId("map").addEventListener("keydown", drawingKeyboard);
   new ResizeObserver(() => state.map.invalidateSize({ pan: false })).observe(byId("map"));
 }
 
@@ -137,27 +165,251 @@ function roadKey(feature) {
   return String(feature.id ?? feature.properties?.id ?? JSON.stringify(feature.geometry));
 }
 
+function canSelectRoads() {
+  return state.mode === "select" && state.view === "compose";
+}
+
+function streetKey(value) {
+  return value.normalize("NFKC").toLocaleLowerCase("ru").replace(/ё/g, "е").replace(/[.,]/g, " ").trim().replace(/\s+/g, " ");
+}
+
+function clearRoadHighlight() {
+  clearTimeout(state.roadHighlightTimer);
+  state.roadHighlightTimer = null;
+  state.roadHighlight?.clearLayers();
+  state.roadHighlightCasing?.clearLayers();
+}
+
+function showFoundStreet(street) {
+  clearRoadHighlight();
+  state.roadHighlightCasing.addData(street.features);
+  state.roadHighlight.addData(street.features);
+  fitBounds(state.roadHighlight.getBounds(), 18);
+  state.roadHighlightTimer = setTimeout(clearRoadHighlight, 9000);
+  mapMessage(`Найдена улица «${street.name}».`);
+}
+
+function createRoadSearch() {
+  const wrapper = document.createElement("div");
+  wrapper.className = "road-search";
+  wrapper.hidden = true;
+  const toggle = button("", "road-search-toggle", () => {
+    if (wrapper.dataset.expanded === "true") close();
+    else {
+      setExpanded(true);
+      input.focus();
+    }
+  });
+  toggle.setAttribute("aria-label", "Найти улицу");
+  toggle.title = "Найти улицу";
+  toggle.setAttribute("aria-controls", "road-search-field");
+  toggle.setAttribute("aria-expanded", "false");
+  const field = document.createElement("div");
+  field.className = "road-search-field";
+  field.id = "road-search-field";
+  const icon = document.createElement("span");
+  icon.className = "road-search-icon";
+  icon.setAttribute("aria-hidden", "true");
+  const input = document.createElement("input");
+  input.type = "search";
+  input.id = "road-search-input";
+  input.placeholder = "Найти улицу";
+  input.maxLength = 160;
+  input.autocomplete = "off";
+  input.setAttribute("aria-label", "Поиск среди загруженных улиц");
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-expanded", "false");
+  input.setAttribute("aria-controls", "road-search-results");
+  const popup = document.createElement("div");
+  popup.className = "road-search-popup";
+  popup.hidden = true;
+  const list = document.createElement("ul");
+  list.id = "road-search-results";
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", "Загруженные улицы");
+  const empty = document.createElement("p");
+  empty.setAttribute("role", "status");
+  empty.textContent = "Улица не найдена среди загруженных дорог.";
+  popup.append(list, empty);
+  field.append(icon, input, popup);
+  wrapper.append(toggle, field);
+  const controls = byId("load-controls");
+  const fileButton = byId("load-local");
+  controls.insertBefore(wrapper, fileButton?.parentElement === controls ? fileButton : null);
+
+  let streets = [];
+  let matches = [];
+  let active = -1;
+  const collator = new Intl.Collator("ru", { numeric: true });
+
+  function setExpanded(value) {
+    wrapper.dataset.expanded = String(value);
+    toggle.setAttribute("aria-expanded", String(value));
+  }
+
+  function highlight(index) {
+    active = index;
+    for (const [position, option] of Array.from(list.children).entries()) {
+      option.setAttribute("aria-selected", String(position === active));
+    }
+    if (active < 0) input.removeAttribute("aria-activedescendant");
+    else input.setAttribute("aria-activedescendant", list.children[active].id);
+  }
+
+  function close() {
+    popup.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+    highlight(-1);
+    setExpanded(false);
+  }
+
+  function choose(index) {
+    const street = matches[index];
+    if (!street || !canSelectRoads()) return;
+    input.value = street.name;
+    close();
+    showFoundStreet(street);
+    if (toggle.getClientRects().length) toggle.focus();
+    else input.select();
+  }
+
+  function search() {
+    const query = streetKey(input.value);
+    if (!query) {
+      matches = [];
+      popup.hidden = true;
+      input.setAttribute("aria-expanded", "false");
+      highlight(-1);
+      return;
+    }
+    const tokens = query.split(" ");
+    const rank = (key) => key === query ? 0 : key.startsWith(query) ? 1 : 2;
+    matches = streets.filter((street) => tokens.every((token) => street.key.includes(token)))
+      .sort((a, b) => rank(a.key) - rank(b.key) || collator.compare(a.name, b.name)).slice(0, 6);
+    list.replaceChildren();
+    for (const [index, street] of matches.entries()) {
+      const option = document.createElement("li");
+      option.id = `road-search-option-${index}`;
+      option.setAttribute("role", "option");
+      option.textContent = street.name;
+      option.addEventListener("click", () => choose(index));
+      option.addEventListener("mousedown", (event) => event.preventDefault());
+      list.appendChild(option);
+    }
+    popup.hidden = false;
+    list.hidden = matches.length === 0;
+    empty.hidden = matches.length > 0;
+    input.setAttribute("aria-expanded", String(matches.length > 0));
+    highlight(matches.length ? 0 : -1);
+    const box = field.getBoundingClientRect();
+    popup.dataset.above = String(box.bottom + popup.offsetHeight + 12 > window.innerHeight && box.top > popup.offsetHeight);
+  }
+
+  input.addEventListener("input", search);
+  input.addEventListener("focus", search);
+  input.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+      if (toggle.getClientRects().length) toggle.focus();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const wasClosed = popup.hidden;
+      if (wasClosed) search();
+      if (!matches.length) return;
+      event.preventDefault();
+      const delta = event.key === "ArrowUp" ? -1 : 1;
+      if (!wasClosed || delta < 0) highlight((active + delta + matches.length) % matches.length);
+      list.children[active].scrollIntoView({ block: "nearest" });
+    } else if (event.key === "Enter" && !popup.hidden && active >= 0) {
+      event.preventDefault();
+      choose(active);
+    }
+  });
+  wrapper.addEventListener("focusout", (event) => {
+    if (event.relatedTarget && !wrapper.contains(event.relatedTarget)) close();
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!wrapper.contains(event.target)) close();
+  });
+
+  function refreshVisibility() {
+    wrapper.hidden = streets.length === 0 || !canSelectRoads();
+    if (wrapper.hidden) close();
+  }
+
+  return {
+    refreshVisibility,
+    replaceRoads(features) {
+      const byName = new Map();
+      for (const feature of features) {
+        const name = feature.properties?.name;
+        if (typeof name !== "string" || !name.trim() || /^OSM road \d+$/i.test(name.trim())) continue;
+        const key = streetKey(name);
+        if (!byName.has(key)) byName.set(key, { key, name: name.trim(), features: [] });
+        byName.get(key).features.push(feature);
+      }
+      streets = Array.from(byName.values());
+      input.value = "";
+      close();
+      clearRoadHighlight();
+      refreshVisibility();
+    },
+  };
+}
+
+function roadTooltip(feature, key) {
+  const label = document.createElement("div");
+  const title = document.createElement("strong");
+  title.textContent = roadName(feature);
+  const instruction = document.createElement("span");
+  instruction.textContent = state.selection.has(key) ? "Нажмите, чтобы убрать" : "Нажмите, чтобы добавить";
+  label.append(title, instruction);
+  return label;
+}
+
+function selectedCountText() {
+  const count = state.selection.size;
+  const unit = { one: "участок", few: "участка", many: "участков" }[selectionRules.select(count)] ?? "участка";
+  return `${unit === "участок" ? "Выбран" : "Выбрано"} ${count} ${unit}.`;
+}
+
 function bindRoad(feature, layer) {
-  const label = document.createElement("span");
-  label.textContent = roadName(feature);
-  layer.bindTooltip(label, { sticky: true });
+  const key = `road:${roadKey(feature)}`;
+  const highlight = () => {
+    if (!canSelectRoads()) return;
+    layer.setStyle({ color: "#2455ec", weight: 8, opacity: .94 });
+    layer.setTooltipContent(roadTooltip(feature, key));
+    if (!layer.isTooltipOpen()) layer.openTooltip();
+  };
+  const unhighlight = () => {
+    layer.setStyle(canSelectRoads() ? roadStyle : { ...roadStyle, opacity: .26 });
+    layer.closeTooltip();
+  };
+  layer.bindTooltip(() => roadTooltip(feature, key), { sticky: true, className: "dispatch-road-tooltip" });
   const toggle = () => {
-    if (state.mode !== "select" || state.view !== "compose") return;
-    const key = `road:${roadKey(feature)}`;
+    if (!canSelectRoads()) return;
     if (state.selection.has(key)) {
       state.selection.delete(key);
     } else {
       state.selection.set(key, { feature, label: roadName(feature) });
     }
     renderSelection();
+    if (layer.isTooltipOpen()) highlight();
+    mapMessage(selectedCountText());
   };
   layer.on("click", toggle);
+  layer.on("mouseover", highlight);
+  layer.on("mouseout", unhighlight);
   layer.on("add", () => {
     const path = layer.getElement();
     if (!path) return;
     path.setAttribute("tabindex", "0");
     path.setAttribute("role", "button");
-    path.setAttribute("aria-label", label.textContent);
+    path.setAttribute("aria-label", roadName(feature));
+    path.onfocus = highlight;
+    path.onblur = unhighlight;
     path.onkeydown = (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
@@ -167,33 +419,79 @@ function bindRoad(feature, layer) {
   });
 }
 
-function fitBounds(bounds) {
-  if (bounds?.isValid()) state.map.fitBounds(bounds, { padding: [35, 45], maxZoom: 17 });
+function unobstructedMapPadding() {
+  const canvas = byId("map").getBoundingClientRect();
+  let left = 20, right = 20, top = 26, bottom = 28;
+  const controls = [
+    [document.querySelector(".topbar"), "top"],
+    [document.querySelector(".map-chrome"), "left"],
+    [byId(state.view === "compose" ? "compose-panel" : "tasks-panel"), "right"],
+    [document.querySelector(".map-footer"), "bottom"],
+  ];
+  for (const [element, edge] of controls) {
+    const rect = element?.getBoundingClientRect();
+    if (!rect?.width || !rect.height || rect.left >= canvas.right || rect.right <= canvas.left
+      || rect.top >= canvas.bottom || rect.bottom <= canvas.top) continue;
+    let side = edge;
+    if (edge === "top" && rect.height > canvas.height * .45 && rect.width < canvas.width * .52) side = "left";
+    if (edge === "right" && rect.width > canvas.width * .52 && rect.bottom > canvas.top + canvas.height * .65) side = "bottom";
+    if (side === "left") left = Math.max(left, rect.right - canvas.left + 22);
+    if (side === "right") right = Math.max(right, canvas.right - rect.left + 22);
+    if (side === "top") top = Math.max(top, rect.bottom - canvas.top + 14);
+    if (side === "bottom") bottom = Math.max(bottom, canvas.bottom - rect.top + 18);
+  }
+  // Leave a workable viewport even when optional panels are expanded on a narrow display.
+  const horizontalScale = Math.min(1, Math.max(0, canvas.width - 112) / (left + right));
+  const verticalScale = Math.min(1, Math.max(0, canvas.height - 112) / (top + bottom));
+  return {
+    paddingTopLeft: [left * horizontalScale, top * verticalScale],
+    paddingBottomRight: [right * horizontalScale, bottom * verticalScale],
+  };
+}
+
+function fitBounds(bounds, maxZoom = 17) {
+  if (!state.map || !bounds?.isValid()) return;
+  state.map.fitBounds(bounds, {
+    ...unobstructedMapPadding(), maxZoom,
+    animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  });
 }
 
 function updateRoadAccessibility() {
+  const active = canSelectRoads();
   state.roads?.eachLayer((layer) => {
     const path = layer.getElement();
-    const active = state.mode === "select" && state.view === "compose";
-    path?.setAttribute("tabindex", active ? "0" : "-1");
-    path?.setAttribute("aria-pressed", String(state.selection.has(`road:${roadKey(layer.feature)}`)));
+    if (!path) return;
+    const tabIndex = active ? "0" : "-1";
+    const pressed = String(state.selection.has(`road:${roadKey(layer.feature)}`));
+    if (path.getAttribute("tabindex") !== tabIndex) path.setAttribute("tabindex", tabIndex);
+    if (path.getAttribute("aria-pressed") !== pressed) path.setAttribute("aria-pressed", pressed);
+    if (path.classList.contains("road-segment-muted") !== !active) {
+      path.classList.toggle("road-segment-muted", !active);
+      layer.setStyle(active ? roadStyle : { ...roadStyle, opacity: .26 });
+      if (!active) layer.closeTooltip();
+    }
   });
 }
 
 function renderSelection() {
   const list = byId("selection-list");
   list.replaceChildren();
+  state.selectionCasing?.clearLayers();
   state.selectionLayer?.clearLayers();
   for (const [key, entry] of state.selection) {
+    state.selectionCasing?.addData(entry.feature);
     state.selectionLayer?.addData(entry.feature);
     const row = document.createElement("li");
     const show = button(entry.label, "text-button", () => {
       fitBounds(L.geoJSON(entry.feature).getBounds());
     });
     show.title = entry.label;
+    show.setAttribute("aria-label", `Показать на карте: ${entry.label}`);
     const remove = button("×", "icon-button", () => {
       state.selection.delete(key);
       renderSelection();
+      mapMessage(selectedCountText());
       (list.querySelector(".icon-button") || byId("executor")).focus();
     });
     remove.setAttribute("aria-label", `Убрать из задания: ${entry.label}`);
@@ -202,6 +500,7 @@ function renderSelection() {
   }
   const noSelection = state.selection.size === 0;
   byId("selection-count").textContent = state.selection.size;
+  byId("fold-count").textContent = state.selection.size;
   byId("empty-selection").hidden = !noSelection;
   byId("clear-selection").hidden = noSelection;
   byId("fit-selection").hidden = noSelection || state.view !== "compose";
@@ -313,15 +612,43 @@ function setMode(mode) {
     control.setAttribute("aria-pressed", String(control.dataset.mode === mode));
   }
   byId("map").classList.toggle("drawing", drawing);
+  byId("map").dataset.drawingMode = drawing ? mode : "";
   byId("draw-controls").hidden = !drawing;
   byId("load-controls").hidden = drawing;
+  state.roadSearch?.refreshVisibility();
+  if (drawing) clearRoadHighlight();
   if (drawing) state.map?.doubleClickZoom.disable();
   else state.map?.doubleClickZoom.enable();
   byId("map-help").textContent = drawing
-    ? "Нажимайте на карту, чтобы добавить точки. С клавиатуры Enter ставит точку в центре карты."
-    : "Загрузите дороги для текущей области и нажмите на нужные участки.";
+    ? "Нажимайте на карту для добавления точек. Enter ставит точку в центре, Shift + Enter завершает, Esc отменяет."
+    : defaultMapHelp;
   updateRoadAccessibility();
   renderDrawing();
+}
+
+function drawingKeyboard(event) {
+  if (event.target !== byId("map") || canSelectRoads() || state.view !== "compose") return;
+  if (event.key === "Enter") {
+    event.preventDefault();
+    if (event.shiftKey) finishDrawing();
+    else addPoint(state.map.getCenter());
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    cancelDrawing();
+  } else if (event.key === "Backspace" || event.key === "Delete") {
+    event.preventDefault();
+    undoDrawingPoint();
+  }
+}
+
+function updateDrawingPreview(point) {
+  if (!point || state.mode === "select" || state.view !== "compose" || state.points.length === 0) {
+    state.drawingPreview?.setLatLngs([]);
+    return;
+  }
+  const preview = [state.points.at(-1), point];
+  if (state.mode === "area" && state.points.length > 1) preview.push(state.points[0]);
+  state.drawingPreview?.setLatLngs(preview);
 }
 
 function addPoint(point) {
@@ -332,7 +659,23 @@ function addPoint(point) {
   }
 }
 
+function undoDrawingPoint() {
+  if (state.points.length) {
+    state.points.pop();
+    renderDrawing();
+    if (!state.points.length && document.activeElement === byId("undo-point")) byId("map").focus();
+  }
+}
+
+function cancelDrawing() {
+  const hadPoints = state.points.length > 0;
+  setMode("select");
+  if (hadPoints) mapMessage("Черновик рисунка отменён.");
+  byId("map-toolbar").querySelector('[data-mode="select"]')?.focus();
+}
+
 function renderDrawing() {
+  updateDrawingPreview();
   state.drawingLayer?.clearLayers();
   const area = state.mode === "area";
   const minimum = area ? 3 : 2;
@@ -342,18 +685,25 @@ function renderDrawing() {
     mapMessage("");
     return;
   }
-  const style = { pane: "dispatch-drawing", interactive: false, color: "#0e8c68", weight: 4, dashArray: "6 6", fillOpacity: .2 };
   if (state.points.length >= minimum && area) {
-    L.polygon(state.points, style).addTo(state.drawingLayer);
+    L.polygon(state.points, drawingStyle).addTo(state.drawingLayer);
   } else if (state.points.length > 1) {
-    L.polyline(state.points, style).addTo(state.drawingLayer);
+    L.polyline(state.points, drawingStyle).addTo(state.drawingLayer);
   }
-  for (const point of state.points) {
-    L.circleMarker(point, { ...style, radius: 5, fillOpacity: 1, fillColor: "#ffffff", dashArray: null })
+  for (const [index, point] of state.points.entries()) {
+    const current = index === state.points.length - 1;
+    L.circleMarker(point, {
+      ...drawingStyle, radius: current ? 6 : 4.5, weight: current ? 2.5 : 2,
+      color: current ? "#fff" : "#008792", fillOpacity: 1, fillColor: current ? "#008792" : "#fff",
+    })
       .addTo(state.drawingLayer);
   }
-  const instruction = area ? "Замкните зону из трёх или более точек." : "Поставьте на карте минимум две точки.";
-  mapMessage(state.points.length === 0 ? instruction : `Точек: ${state.points.length}. ${instruction}`);
+  const count = state.points.length;
+  const instruction = count < minimum
+    ? (area ? "Укажите минимум три точки границы." : "Укажите минимум две точки линии.")
+    : (area ? "Добавьте точки или завершите зону." : "Продолжите линию или завершите участок.");
+  const unit = { one: "точка", few: "точки", many: "точек" }[selectionRules.select(count)] ?? "точки";
+  mapMessage(count === 0 ? instruction : `${count} ${unit}. ${instruction}`);
 }
 
 function finishDrawing() {
@@ -371,8 +721,8 @@ function finishDrawing() {
   state.selection.set(Symbol(label), { feature, label });
   setMode("select");
   renderSelection();
-  mapMessage("Нарисованный участок добавлен в задание.");
-  byId("map-toolbar").querySelector('[data-mode="select"]').focus();
+  mapMessage(area ? "Зона добавлена в задание." : "Линия добавлена в задание.");
+  byId("map-toolbar").querySelector('[data-mode="select"]')?.focus();
 }
 
 async function loadRoads(fromFile = false) {
@@ -399,6 +749,7 @@ async function loadRoads(fromFile = false) {
     const lines = features.filter((feature) => feature.geometry && ["LineString", "MultiLineString"].includes(feature.geometry.type));
     state.roads.clearLayers();
     state.roads.addData(lines);
+    state.roadSearch?.replaceRoads(lines);
     updateRoadAccessibility();
     if (fromFile) fitBounds(state.roads.getBounds());
     if (!lines.length) {
@@ -467,7 +818,19 @@ function renderTasks() {
     const details = document.createElement("span");
     const routeMode = task.round_trip ? " · Туда и обратно" : "";
     details.textContent = `${statusNames[task.status] ?? task.status} · ${task.executor_name ?? "Исполнитель"}${routeMode}`;
+    show.dataset.status = task.status;
     show.appendChild(details);
+    if (task.status === "in_progress" && Number.isFinite(task.progress_percent)) {
+      const progress = Math.min(100, Math.max(0, task.progress_percent));
+      const coverage = document.createElement("span");
+      coverage.className = "list-coverage";
+      const bar = document.createElement("progress");
+      bar.value = progress;
+      bar.max = 100;
+      bar.setAttribute("aria-label", "Выполнено по GPS");
+      coverage.append(bar, document.createTextNode(`${progress}%`));
+      show.append(coverage);
+    }
     row.appendChild(show);
     list.appendChild(row);
   }
@@ -478,6 +841,7 @@ function selectTask(task, zoom = false) {
   const details = byId("task-details");
   const layer = state.inspectionLayer;
   layer?.clearLayers();
+  state.inspectionCasing?.clearLayers();
   details.replaceChildren();
   details.hidden = !task;
   if (task) {
@@ -492,6 +856,7 @@ function selectTask(task, zoom = false) {
       details.appendChild(routeMode);
     }
     if (task.features?.length) {
+      state.inspectionCasing?.addData(task.features);
       layer?.addData(task.features);
       if (zoom && layer) fitBounds(layer.getBounds());
       details.appendChild(button("Скачать GeoJSON", "geojson-button", () => downloadTask(task)));
@@ -533,18 +898,40 @@ async function refreshTasks() {
   }
 }
 
+function foldPanel(panel, folded) {
+  const toggle = panel.querySelector(".fold-panel");
+  const label = panel.id === "tasks-panel" ? "список" : "форму";
+  const action = folded ? "Развернуть" : "Свернуть";
+  panel.classList.toggle("is-folded", folded);
+  toggle.setAttribute("aria-expanded", String(!folded));
+  toggle.title = `${action} ${label}`;
+  toggle.setAttribute("aria-label", toggle.title);
+}
+
+for (const toggle of document.querySelectorAll(".fold-panel")) {
+  const panel = toggle.closest(".inspector");
+  toggle.addEventListener("click", () => foldPanel(panel, !panel.classList.contains("is-folded")));
+}
+
 function openView(view) {
   state.view = view;
   const composing = view === "compose";
+  foldPanel(byId(composing ? "compose-panel" : "tasks-panel"), false);
   byId("compose-panel").hidden = !composing;
   byId("tasks-panel").hidden = composing;
   byId("map-toolbar").hidden = !composing;
+  state.roadSearch?.refreshVisibility();
+  if (!composing) clearRoadHighlight();
   byId("show-compose").setAttribute("aria-pressed", String(composing));
   byId("show-tasks").setAttribute("aria-pressed", String(!composing));
   byId("fit-selection").hidden = !composing || state.selection.size === 0;
-  state.selectionLayer?.setStyle({ opacity: composing ? .95 : 0, fillOpacity: composing ? .2 : 0 });
+  for (const layer of [state.selectionCasing, state.selectionLayer]) {
+    if (!layer) continue;
+    if (composing) layer.addTo(state.map);
+    else layer.remove();
+  }
   byId("map-help").textContent = composing
-    ? "Загрузите дороги для текущей области и нажмите на нужные участки."
+    ? defaultMapHelp
     : "Выберите выданное задание, чтобы увидеть его участки.";
   updateRoadAccessibility();
   if (composing) {
@@ -633,6 +1020,7 @@ byId("logout").addEventListener("click", async () => {
     state.tasks = [];
     state.selection.clear();
     state.roads?.clearLayers();
+    state.roadSearch?.replaceRoads([]);
     byId("task-form").reset();
     byId("task-message").textContent = "";
     byId("tasks-message").textContent = "";
@@ -659,17 +1047,18 @@ for (const control of document.querySelectorAll("[data-mode]")) {
   control.addEventListener("click", () => setMode(control.dataset.mode));
 }
 byId("finish-drawing").addEventListener("click", finishDrawing);
-byId("undo-point").addEventListener("click", () => {
-  state.points.pop();
-  renderDrawing();
-});
-byId("cancel-drawing").addEventListener("click", () => setMode("select"));
+byId("finish-drawing").setAttribute("aria-keyshortcuts", "Shift+Enter");
+byId("undo-point").addEventListener("click", undoDrawingPoint);
+byId("undo-point").setAttribute("aria-keyshortcuts", "Backspace Delete");
+byId("cancel-drawing").addEventListener("click", cancelDrawing);
+byId("cancel-drawing").setAttribute("aria-keyshortcuts", "Escape");
 byId("clear-selection").addEventListener("click", () => {
   state.selection.clear();
   renderSelection();
+  mapMessage("Выбор очищен.");
   byId("executor").focus();
 });
-byId("fit-selection").addEventListener("click", () => fitBounds(state.selectionLayer.getBounds()));
+byId("fit-selection").addEventListener("click", () => fitBounds(state.selectionLayer?.getBounds()));
 byId("show-compose").addEventListener("click", () => openView("compose"));
 byId("show-tasks").addEventListener("click", () => openView("tasks"));
 byId("refresh-tasks").addEventListener("click", refreshTasks);

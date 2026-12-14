@@ -7,36 +7,75 @@
   <link rel="stylesheet" href="/static/brand/manrope.css">
   <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="/static/dispatch/style.css">
+  <link rel="stylesheet" href="/static/dispatch/map-controls.css">
   <link rel="stylesheet" href="/static/dispatch/analytics.css">
   <script defer src="/static/vendor/leaflet/leaflet.js"></script>
   <script defer src="/static/dispatch/app.js"></script>
   <script defer src="/static/dispatch/analytics.js"></script>
 </head>
 <body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="glyphs" width="0" height="0" aria-hidden="true">
+    <symbol id="glyph-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="glyph-list" viewBox="0 0 24 24"><path d="M4 6l1.5 1.5L8 4.5 M12 6h9 M4 12l1.5 1.5L8 10.5 M12 12h9 M4 18l1.5 1.5L8 16.5 M12 18h9"/></symbol>
+    <symbol id="glyph-analytics" viewBox="0 0 24 24"><path d="M4 4v16h17 M9 15v-4 M14 15V6 M19 15V9"/></symbol>
+    <symbol id="glyph-people" viewBox="0 0 24 24"><path d="M15 20v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1 M12.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0 M16 4.2a3.5 3.5 0 0 1 0 6.6 M18 15.2q3 .8 3 4.8"/></symbol>
+    <symbol id="glyph-exit" viewBox="0 0 24 24"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5 M10 12h11 M16 7l5 5-5 5"/></symbol>
+    <symbol id="glyph-road" viewBox="0 0 24 24"><path d="M4 21 8 3 M20 21 16 3 M12 4v2 M12 10v3 M12 17v3"/></symbol>
+    <symbol id="glyph-line" viewBox="0 0 24 24"><path d="M8 17l8-10 M8 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M21 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0"/></symbol>
+    <symbol id="glyph-area" viewBox="0 0 24 24"><path d="M5 9 12 3 21 7 19 19 8 21Z M5 9l14 10"/></symbol>
+    <symbol id="glyph-load" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5 M4 15v3q0 3 3 3h10q3 0 3-3v-3"/></symbol>
+    <symbol id="glyph-file" viewBox="0 0 24 24"><path d="M3 8V6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v2H7l-3 9H3V8Z M4 19h15l3-9"/></symbol>
+    <symbol id="glyph-target" viewBox="0 0 24 24"><path d="M12 2v4m0 12v4 M2 12h4m12 0h4 M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></symbol>
+    <symbol id="glyph-split" viewBox="0 0 24 24"><path d="M3 12h4q3 0 3-3.5T13 5h7 M17 2l3 3-3 3 M7 12q3 0 3 3.5t3 3.5h7 M17 16l3 3-3 3"/></symbol>
+    <symbol id="glyph-analytics-refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-.3 5 M20 4v6h-6"/></symbol>
+    <symbol id="glyph-fold" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+  </svg>
   <header class="topbar">
     <div class="topbar-inner">
-      <p class="brand"><span class="brand-mark" aria-hidden="true"></span>MapKiTYa</p>
-      <span class="header-rule" aria-hidden="true"></span>
-      <span class="workspace-label">Диспетчерская</span>
-      <nav class="workspace-actions" aria-label="Диспетчерская">
-        <div class="view-switch" aria-label="Задания">
-          <button class="switch-button" id="show-compose" type="button" aria-pressed="true" title="Создать задание"><span class="ui-icon icon-plus" aria-hidden="true"></span>Создать</button>
-          <button class="switch-button" id="show-tasks" type="button" aria-pressed="false" title="Выданные задания"><span class="ui-icon icon-list" aria-hidden="true"></span>Выданные</button>
+      <div class="workspace-rail">
+        <div class="workspace-heading">
+          <p class="brand"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">MapKiTYa</span></p>
+          <span class="workspace-label">Диспетчерская</span>
         </div>
-        <button class="analytics-trigger" id="show-analytics" type="button" aria-haspopup="dialog" aria-controls="analytics-dialog" title="Аналитика"><span class="ui-icon icon-analytics" aria-hidden="true"></span><span class="analytics-trigger-label">Аналитика</span></button>
-        <button id="manage-executors" type="button" title="Исполнители"><span class="ui-icon icon-people" aria-hidden="true"></span>Исполнители</button>
-      </nav>
-      <button class="topbar-button" id="logout" type="button" hidden><span class="ui-icon icon-exit" aria-hidden="true"></span>Выйти</button>
+        <nav class="workspace-actions" aria-label="Диспетчерская">
+          <div class="view-switch" aria-label="Задания">
+            <button class="switch-button" id="show-compose" type="button" aria-pressed="true" title="Создать задание"><svg class="ui-icon icon-plus" aria-hidden="true"><use href="#glyph-plus"/></svg><span class="action-label">Создать</span></button>
+            <button class="switch-button" id="show-tasks" type="button" aria-pressed="false" title="Выданные задания"><svg class="ui-icon icon-list" aria-hidden="true"><use href="#glyph-list"/></svg><span class="action-label">Выданные</span></button>
+          </div>
+          <button class="analytics-trigger" id="show-analytics" type="button" aria-haspopup="dialog" aria-controls="analytics-dialog" title="Аналитика"><svg class="ui-icon icon-analytics" aria-hidden="true"><use href="#glyph-analytics"/></svg><span class="action-label">Аналитика</span></button>
+          <button id="manage-executors" type="button" title="Исполнители"><svg class="ui-icon icon-people" aria-hidden="true"><use href="#glyph-people"/></svg><span class="action-label">Исполнители</span></button>
+        </nav>
+        <button class="topbar-button" id="logout" type="button" title="Выйти" hidden><svg class="ui-icon icon-exit" aria-hidden="true"><use href="#glyph-exit"/></svg><span class="action-label">Выйти</span></button>
+      </div>
+      <div class="map-chrome">
+        <div class="map-toolbar" id="map-toolbar">
+          <p class="tool-heading">Инструменты карты</p>
+          <div class="map-tools" aria-label="Инструменты карты">
+            <button class="tool-button" data-mode="select" type="button" aria-pressed="true" title="Участки дорог"><svg class="ui-icon icon-road" aria-hidden="true"><use href="#glyph-road"/></svg>Участки дорог</button>
+            <button class="tool-button" data-mode="line" type="button" aria-pressed="false" title="Линия"><svg class="ui-icon icon-line" aria-hidden="true"><use href="#glyph-line"/></svg>Линия</button>
+            <button class="tool-button" data-mode="area" type="button" aria-pressed="false" title="Зона"><svg class="ui-icon icon-area" aria-hidden="true"><use href="#glyph-area"/></svg>Зона</button>
+          </div>
+          <div class="load-controls" id="load-controls">
+            <button class="load-button" id="load-roads" type="button" title="Загрузить дороги"><svg class="ui-icon icon-load" aria-hidden="true"><use href="#glyph-load"/></svg>Загрузить дороги</button>
+            <button class="tool-button local-roads" id="load-local" type="button" title="Загрузить дороги из RoadCity.kml"><svg class="ui-icon icon-file" aria-hidden="true"><use href="#glyph-file"/></svg>Из файла</button>
+          </div>
+          <div class="draw-controls" id="draw-controls" hidden>
+            <button class="tool-button" id="undo-point" type="button" disabled>Убрать точку</button>
+            <button class="load-button" id="finish-drawing" type="button" disabled>Завершить</button>
+            <button class="tool-button" id="cancel-drawing" type="button">Отменить</button>
+          </div>
+          <button class="fit-button" id="fit-selection" type="button" title="Показать выбранное" hidden><svg class="ui-icon icon-target" aria-hidden="true"><use href="#glyph-target"/></svg>Показать выбранное</button>
+        </div>
+        <p class="map-help" id="map-help">Загрузите дороги для текущей области и нажмите на нужные участки.</p>
+        <p class="map-note" id="map-message" role="status"></p>
+      </div>
     </div>
   </header>
 
   <main class="login-layout" id="login-view">
-    <div class="login-hero">
-      <p>Планируйте дорожные работы прямо на карте</p>
-    </div>
+    <div class="login-hero" aria-hidden="true"></div>
     <div class="login-pane">
       <section class="login-card" aria-labelledby="login-heading">
-        <span class="login-mark brand-mark" aria-hidden="true"></span>
         <h1 id="login-heading">Вход в диспетчерскую</h1>
         <form id="login-form">
           <div class="auth-field">
@@ -70,31 +109,10 @@
           <span><i class="legend-line draft-line" aria-hidden="true"></i> Выдано</span>
         </footer>
       </div>
-      <div class="map-chrome">
-        <div class="map-toolbar" id="map-toolbar">
-          <div class="map-tools" aria-label="Инструменты карты">
-            <button class="tool-button" data-mode="select" type="button" aria-pressed="true"><span class="ui-icon icon-road" aria-hidden="true"></span>Участки дорог</button>
-            <button class="tool-button" data-mode="line" type="button" aria-pressed="false"><span class="ui-icon icon-line" aria-hidden="true"></span>Линия</button>
-            <button class="tool-button" data-mode="area" type="button" aria-pressed="false"><span class="ui-icon icon-area" aria-hidden="true"></span>Зона</button>
-          </div>
-          <div class="load-controls" id="load-controls">
-            <button class="load-button" id="load-roads" type="button"><span class="ui-icon icon-load" aria-hidden="true"></span>Загрузить дороги</button>
-            <button class="tool-button local-roads" id="load-local" type="button" title="Загрузить дороги из RoadCity.kml"><span class="ui-icon icon-file" aria-hidden="true"></span>Из файла</button>
-          </div>
-          <div class="draw-controls" id="draw-controls" hidden>
-            <button class="tool-button" id="undo-point" type="button" disabled>Убрать точку</button>
-            <button class="load-button" id="finish-drawing" type="button" disabled>Завершить</button>
-            <button class="tool-button" id="cancel-drawing" type="button">Отменить</button>
-          </div>
-          <button class="fit-button" id="fit-selection" type="button" hidden><span class="ui-icon icon-target" aria-hidden="true"></span>Показать выбранное</button>
-        </div>
-        <p class="map-help" id="map-help">Загрузите дороги для текущей области и нажмите на нужные участки.</p>
-        <p class="map-note" id="map-message" role="status"></p>
-      </div>
     </section>
-    <input class="composer-toggle accessible-only" id="composer-toggle" type="checkbox">
+    <input class="composer-toggle accessible-only" id="composer-toggle" aria-label="Форма задания" type="checkbox">
     <label class="composer-toggle-button" for="composer-toggle">
-      <span class="ui-icon icon-list" aria-hidden="true"></span>
+      <svg class="ui-icon icon-list" aria-hidden="true"><use href="#glyph-list"/></svg>
       <span class="composer-expand">Задание</span>
       <span class="composer-collapse">Свернуть</span>
     </label>
@@ -102,9 +120,11 @@
       <aside class="inspector compose-dock" id="compose-panel" aria-labelledby="compose-heading">
         <div class="panel-heading">
           <div class="panel-title">
-            <span class="panel-icon"><span class="ui-icon icon-plus" aria-hidden="true"></span></span>
+            <span class="panel-icon"><svg class="ui-icon icon-plus" aria-hidden="true"><use href="#glyph-plus"/></svg></span>
             <h2 id="compose-heading">Новое задание</h2>
+            <span class="count fold-count" id="fold-count" aria-label="Выбрано участков">0</span>
           </div>
+          <button type="button" class="fold-panel" aria-expanded="true" aria-label="Свернуть форму" title="Свернуть форму"><svg class="ui-icon icon-fold" aria-hidden="true"><use href="#glyph-fold"/></svg></button>
         </div>
         <div class="inspector-body">
           <details class="selection" id="selection-review">
@@ -121,7 +141,7 @@
           <form id="task-form">
             <div class="field-heading">
               <label for="executor">Исполнитель</label>
-              <button class="text-button" id="open-executor" type="button"><span class="ui-icon icon-plus" aria-hidden="true"></span>Добавить</button>
+              <button class="text-button" id="open-executor" type="button"><svg class="ui-icon icon-plus" aria-hidden="true"><use href="#glyph-plus"/></svg>Добавить</button>
             </div>
             <select id="executor" required>
               <option value="">Выберите исполнителя</option>
@@ -156,10 +176,12 @@
                 <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">Исправить карту</a>
               </p>
             </section>
-            <button class="primary" id="submit-task" type="submit" disabled>Выдать задание <span aria-hidden="true">→</span></button>
-            <button class="secondary" id="open-plan" type="button" disabled><span class="ui-icon icon-split" aria-hidden="true"></span>Распределить автоматически</button>
-            <p class="feedback" id="task-message" role="status"></p>
           </form>
+        </div>
+        <div class="compose-actions">
+          <button class="primary" id="submit-task" type="submit" form="task-form" disabled>Выдать задание <span aria-hidden="true">→</span></button>
+          <button class="secondary" id="open-plan" type="button" disabled><svg class="ui-icon icon-split" aria-hidden="true"><use href="#glyph-split"/></svg>Распределить автоматически</button>
+          <p class="feedback" id="task-message" role="status"></p>
         </div>
       </aside>
 
@@ -167,9 +189,9 @@
         <div class="panel-heading">
           <div>
             <h2 id="tasks-heading">Выданные задания</h2>
-            <p>Нажмите на задание, чтобы увидеть его на карте.</p>
           </div>
           <button class="text-button" id="refresh-tasks" type="button">Обновить</button>
+          <button type="button" class="fold-panel" aria-expanded="true" aria-label="Свернуть список" title="Свернуть список"><svg class="ui-icon icon-fold" aria-hidden="true"><use href="#glyph-fold"/></svg></button>
         </div>
         <div class="inspector-body">
           <p id="tasks-message" class="feedback" role="status"></p>
@@ -183,7 +205,7 @@
   <dialog class="accounts-dialog" id="executor-dialog" aria-labelledby="executor-heading">
     <div class="dialog-header">
       <div class="account-dialog-title">
-        <span class="panel-icon"><span class="ui-icon icon-people" aria-hidden="true"></span></span>
+        <span class="panel-icon"><svg class="ui-icon icon-people" aria-hidden="true"><use href="#glyph-people"/></svg></span>
         <h2 id="executor-heading">Добавить исполнителя</h2>
       </div>
       <button id="close-executor" class="icon-button" type="button" aria-label="Закрыть">×</button>
@@ -226,7 +248,7 @@
   <dialog class="accounts-dialog" id="manage-executor-dialog" aria-labelledby="manage-executor-heading">
     <div class="dialog-header">
       <div class="account-dialog-title">
-        <span class="panel-icon"><span class="ui-icon icon-people" aria-hidden="true"></span></span>
+        <span class="panel-icon"><svg class="ui-icon icon-people" aria-hidden="true"><use href="#glyph-people"/></svg></span>
         <h2 id="manage-executor-heading">Исполнители</h2>
       </div>
       <button id="close-executor-manager" class="icon-button" type="button" aria-label="Закрыть">×</button>
@@ -234,7 +256,7 @@
     <div id="manage-executor-overview">
       <div class="executor-list-heading">
         <h3>С доступом <span class="count" id="executor-count">0</span></h3>
-        <button id="manage-executor-add" class="text-button" type="button"><span class="ui-icon icon-plus" aria-hidden="true"></span>Добавить исполнителя</button>
+        <button id="manage-executor-add" class="text-button" type="button"><svg class="ui-icon icon-plus" aria-hidden="true"><use href="#glyph-plus"/></svg>Добавить исполнителя</button>
       </div>
       <ul id="managed-executor-list" class="managed-executor-list"></ul>
       <p class="managed-executor-empty" id="managed-executor-empty">Добавьте исполнителя, чтобы он мог получать задания.</p>
@@ -315,7 +337,7 @@
       <div class="analytics-tools">
         <p class="analytics-time" id="analytics-time" hidden></p>
         <button class="analytics-refresh" id="refresh-analytics" type="button">
-          <span class="ui-icon icon-analytics-refresh" aria-hidden="true"></span>Обновить
+          <svg class="ui-icon icon-analytics-refresh" aria-hidden="true"><use href="#glyph-analytics-refresh"/></svg>Обновить
         </button>
       </div>
       <p class="analytics-feedback" id="analytics-feedback" role="status" hidden></p>
