@@ -18,6 +18,7 @@ from tempfile import NamedTemporaryFile
 from flask import Blueprint, Flask, current_app, jsonify, redirect, request, session, url_for
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
+from dispatch_estimate import EstimateUnavailable, InvalidEstimate, estimate_time
 from utils import DATA_DIR
 
 
@@ -615,6 +616,23 @@ def auto_plan():
     return jsonify(ok=True, groups=[
         {**group, "executor_name": names[group["executor_id"]]} for group in planned
     ])
+
+
+@dispatch_blueprint.post("/estimate")
+@require_dispatcher
+def dispatch_estimate():
+    data = payload()
+    round_trip = data.get("round_trip", False)
+    if not isinstance(round_trip, bool):
+        return fail("Round trip must be true or false.")
+    features = data.get("features", [])
+    serialized_features(features)
+    try:
+        return jsonify(ok=True, estimate=estimate_time(features, round_trip))
+    except InvalidEstimate as exc:
+        return fail(str(exc), 422)
+    except EstimateUnavailable as exc:
+        return fail(str(exc), 503)
 
 
 @dispatch_blueprint.get("/tasks")
