@@ -103,7 +103,7 @@ class WorkerApi(context: Context, baseUrl: String = BuildConfig.BACKEND_URL) {
     init {
         require(base.username.isEmpty() && base.password.isEmpty())
         require(base.query == null && base.fragment == null)
-        require(base.isHttps || (BuildConfig.DEBUG && base.host in DEBUG_LOOPBACK_HOSTS)) {
+        require(base.isHttps || BuildConfig.DEBUG) {
             "Для подключения к серверу нужен HTTPS."
         }
     }
@@ -370,7 +370,6 @@ class WorkerApi(context: Context, baseUrl: String = BuildConfig.BACKEND_URL) {
     private companion object {
         // Requests from different activities update the same role cookie.
         val SESSION_REQUESTS = Mutex()
-        val DEBUG_LOOPBACK_HOSTS = setOf("localhost", "127.0.0.1", "::1", "10.0.2.2")
     }
 }
 
