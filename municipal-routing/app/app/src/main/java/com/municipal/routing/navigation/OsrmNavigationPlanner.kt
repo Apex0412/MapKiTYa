@@ -66,6 +66,7 @@ internal data class NavigationLeg(
     val isRouted: Boolean get() = kind != NavigationLegKind.UNMATCHED_WORK && geometry.size >= 2 && steps.isNotEmpty()
 }
 
+@ConsistentCopyVisibility
 internal data class NavigationPlan private constructor(val legs: List<NavigationLeg>, val returning: Boolean) {
     val start: NavigationPoint?
         get() = legs.firstOrNull { it.kind == NavigationLegKind.WORK || it.kind == NavigationLegKind.UNMATCHED_WORK }
@@ -180,7 +181,13 @@ internal class OsrmNavigationPlanner(baseUrl: String, transport: OkHttpClient = 
                 matched != null -> matched.copy(kind = leg.kind, workIndex = index, geometry = expected,
                     assignedGeometry = leg.assignedGeometry)
                 leg.kind == NavigationLegKind.TRANSFER -> missingTransfer(index)
-                else -> unmatched(expected, requireNotNull(index), requireNotNull(leg.assignedGeometry))
+                else -> {
+                    val assigned = requireNotNull(leg.assignedGeometry)
+                    val start = expected.first()
+                    val rawView = if (navigationDistance(start, assigned.first()) < navigationDistance(start, assigned.last()))
+                        assigned else assigned.asReversed()
+                    unmatched(rawView, requireNotNull(index), assigned)
+                }
             }
         }
         return NavigationPlan.fromLegs(reverse, returning = true)
