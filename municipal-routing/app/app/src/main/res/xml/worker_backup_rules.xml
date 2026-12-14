@@ -2,4 +2,5 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="worker_route_cache_v1.xml" />
     <exclude domain="sharedpref" path="worker_coverage.xml" />
+    <exclude domain="sharedpref" path="worker_sessions.xml" />
 </full-backup-content>
