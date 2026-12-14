@@ -19,18 +19,22 @@ python backend/server.py
 
 The server listens on `127.0.0.1:5000` by default. Open the [API health check](http://127.0.0.1:5000/health) to verify startup. Copy `.env.example` to `.env` to configure the routing service.
 
-Set `MAPKITYA_DISPATCH_PASSWORD` in `.env` or in the server environment. When no password is configured, the first startup generates one in `backend/data/dispatch/dispatcher-password.txt`. Read the file on the server computer. The same directory holds `dispatch.sqlite3` and the session secret. Keep the directory private and include it in backups. Use `MAPKITYA_DISPATCH_STATE_DIR` to move the state directory or `MAPKITYA_DISPATCH_DB` to set a custom database path.
+Set `MAPKITYA_DISPATCH_PASSWORD` in `.env` or in the server environment. When no password is configured, the first startup generates one in `backend/data/dispatch/dispatcher-password.txt`. Read the file on the server computer. The default dispatcher username is `dispatcher`. Set `MAPKITYA_DISPATCH_USERNAME` to choose a different username. For an HTTPS deployment, set `MAPKITYA_DISPATCH_SECURE_COOKIE=1`.
+
+By default, `backend/data/dispatch/` holds the generated password file, `dispatch.sqlite3`, and the session secret. Keep the directory private and include it in backups. Use `MAPKITYA_DISPATCH_STATE_DIR` to move the state directory or `MAPKITYA_DISPATCH_DB` to set a custom database path.
 
 To test from another device on a trusted local network, bind `FLASK_HOST` to the computer's LAN address and use that address in the phone's browser or in RoadMap. The route-planning API uses shared process memory and is intended for a trusted local environment.
 
 ## Dispatcher website
 
-1. Open the [dispatcher workspace](http://127.0.0.1:5000/dispatch/) and sign in with the dispatcher password. The map fills the workspace, with task controls in the side panel. On a narrow screen, open the assignment panel using the button at the bottom of the map.
-2. Add a worker and copy the access code shown at creation. Share it privately. The worker can reuse this code to sign in from the mobile browser or RoadMap.
+1. Open the [dispatcher workspace](http://127.0.0.1:5000/dispatch/) and sign in with the dispatcher username and password. The map fills the workspace, with task controls in the side panel. On a narrow screen, open the assignment panel using the button at the bottom of the map.
+2. Add a worker with a display name and a unique username. Set a password or leave it blank to generate a temporary password, which is shown once. Share the credentials privately. The worker can use the same account in the mobile browser and RoadMap.
 3. Find the area of work on the map. Zoom to a neighborhood and load roads for the visible area. Select road segments, draw work lines, or combine the two methods. Use the time estimate to review work, travel between sections, and the total.
 4. Enter a title and field instructions. Turn on **Round trip** when the worker should retrace the outbound route, then choose the worker and issue the assignment. The worker receives the work lines, the round-trip setting, and the task details.
 
-Open **Workers** from the dispatcher header to add, rename, or remove a worker. Removal revokes the access code and preserves completed work in the history. If the worker still has open tasks, choose an active replacement to reissue those tasks in the same operation.
+Open **Workers** from the dispatcher header to add workers, edit their accounts, reset passwords, or remove access. To manage accounts on Android, choose **Dispatcher** on the RoadMap sign-in screen and use the same dispatcher credentials. Resetting a worker's password ends their existing sessions and preserves their task history. Removal also preserves completed work. If the worker still has open tasks, choose an active replacement to reissue those tasks in the same operation.
+
+Usernames are case-insensitive. Use 3–64 characters from ASCII letters, digits, periods, underscores, and hyphens, starting with a letter or digit. Passwords are 8–128 characters.
 
 For automatic distribution, select the workers and review the proposed groups before issuing the tasks together. The planner keeps nearby work together where practical and balances the groups by work length. Use the dispatcher workspace to review assigned sections and track task status.
 
@@ -42,16 +46,22 @@ Road selection loads OpenStreetMap data for the visible area, up to 3 km per sid
 
 ## Mobile worker portal
 
-Open the [worker portal](http://127.0.0.1:5000/worker/) using the server address that the phone can reach. Sign in with the access code and open an assignment to see the instructions, work lines, and current status. The portal lets workers start work, mark the return leg on a round trip, and complete the assignment. Use RoadMap on Android to build and follow the driving route.
+Open the [worker portal](http://127.0.0.1:5000/worker/) using the server address that the phone can reach. Sign in with your username and password. Choose **Sign in with a code** for an existing account that still uses an access code.
+
+Open **Profile** to edit your display name or credentials. Changing your username or password requires your current password. Workers who still sign in with a code can enter their current code, choose a username, and set a password in the profile. Setting a password replaces code sign-in. When you change your own password, the current session stays active and other sessions using the old credentials end.
+
+Open an assignment to see the instructions, work lines, and current status. The portal lets workers start work, mark the return leg on a round trip, and complete the assignment. Use RoadMap on Android to build and follow the driving route.
 
 ## RoadMap for Android
 
 1. Open the `app` directory in Android Studio with JDK 17 and Android SDK 35.
 2. Set `YANDEX_MAPKIT_KEY` in the local `app/local.properties` file or as a Gradle property. Use a valid Yandex MapKit key with driving route access enabled. The build embeds the key in RoadMap.
 3. Keep the default address `http://10.0.2.2:5000/` for the emulator. To use another address, set `BACKEND_BASE_URL` in the same place. Use HTTPS for `release` builds.
-4. Run the debug build from Android Studio. Sign in with the worker access code and open an assignment. Allow precise location access while using the app to build the approach and measure work coverage.
+4. Run the debug build from Android Studio. Choose **Worker** and sign in with your username and password or use **Sign in with a code** for an existing code-based account. Open an assignment and allow precise location access while using the app to build the approach and measure work coverage. Use **Profile** to edit your display name or credentials.
 
 Tap **Start work** to build the outbound driving route in the app with Yandex MapKit. MapKit routes through points along the assigned work lines and builds road connections between sections. When a fresh, precise location fix is available, a separate approach leads from that position to the first work section. Use the map's fit control to bring the route into view. Use **My location** to move the map to the phone's position.
+
+Swipe down on the gray handle at the top of the assignment sheet to collapse it and make more room for the map. Swipe up on the same handle to reopen the sheet.
 
 For a round trip, tap **Start return leg** after finishing the outbound task route. The app reverses the task geometry locally, including the connections between work sections. The return ends at the first work section. Tap **Complete work** after the last required leg. If a road match fails, the app keeps the assigned lines visible and offers a retry. Check the phone's internet connection and the MapKit key's driving route access if route requests keep failing.
 
