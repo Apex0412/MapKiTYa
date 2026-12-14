@@ -36,7 +36,12 @@ data class WorkerTask(
     @SerializedName("updated_at") val updatedAt: String?,
     @SerializedName("started_at") val startedAt: String?,
     @SerializedName("completed_at") val completedAt: String?,
-)
+    @SerializedName("round_trip") val roundTrip: Boolean = false,
+    @SerializedName("route_leg") private val serverRouteLeg: String? = null,
+) {
+    val routeLeg: String
+        get() = serverRouteLeg ?: "outbound"
+}
 
 class WorkerApiException(val statusCode: Int, message: String) : IOException(message)
 
@@ -83,8 +88,18 @@ class WorkerApi(context: Context, baseUrl: String = BuildConfig.BACKEND_URL) {
     suspend fun tasks(): List<WorkerTask> = request { tasks() }.tasks.orEmpty()
 
     suspend fun status(id: Int, status: String): WorkerTask =
-        request { status(id, mapOf("status" to status)) }.task
-            ?: throw WorkerApiException(502, "Сервер не вернул обновлённое задание.")
+        request { status(id, mapOf("status" to status)) }.requireTask()
+
+    suspend fun route(id: Int): List<JsonObject> {
+        val route = request { route(id, emptyMap()) }.route
+        if (route?.type != "FeatureCollection" || route.features == null) {
+            throw WorkerApiException(502, "Сервер не вернул геометрию маршрута.")
+        }
+        return route.features
+    }
+
+    suspend fun leg(id: Int, leg: String): WorkerTask =
+        request { leg(id, mapOf("leg" to leg)) }.requireTask()
 
     private suspend fun request(
         clearSession: Boolean = false,
@@ -133,6 +148,12 @@ class WorkerApi(context: Context, baseUrl: String = BuildConfig.BACKEND_URL) {
 
         @POST("api/worker/tasks/{id}/status")
         suspend fun status(@Path("id") id: Int, @Body request: Map<String, String>): Response<Envelope>
+
+        @POST("api/worker/tasks/{id}/route")
+        suspend fun route(@Path("id") id: Int, @Body request: Map<String, String>): Response<Envelope>
+
+        @POST("api/worker/tasks/{id}/leg")
+        suspend fun leg(@Path("id") id: Int, @Body request: Map<String, String>): Response<Envelope>
     }
 
     private data class Envelope(
@@ -142,6 +163,15 @@ class WorkerApi(context: Context, baseUrl: String = BuildConfig.BACKEND_URL) {
         val tasks: List<WorkerTask>?,
         val task: WorkerTask?,
         val error: String?,
+        val route: Route?,
+    ) {
+        fun requireTask(): WorkerTask = task
+            ?: throw WorkerApiException(502, "Сервер не вернул обновлённое задание.")
+    }
+
+    private data class Route(
+        val type: String?,
+        val features: List<JsonObject>?,
     )
 }
 
