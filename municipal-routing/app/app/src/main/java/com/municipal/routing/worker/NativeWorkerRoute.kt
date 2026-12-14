@@ -19,6 +19,10 @@ import java.io.IOException
 import java.security.MessageDigest
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -29,10 +33,27 @@ internal data class WorkerRoutePoint(val longitude: Double, val latitude: Double
     fun isValid(): Boolean = longitude in -180.0..180.0 && latitude in -90.0..90.0
 }
 
-internal data class WorkerRouteSection(val points: List<WorkerRoutePoint>, val transfer: Boolean)
+internal data class WorkerRouteSection(
+    val points: List<WorkerRoutePoint>,
+    val transfer: Boolean,
+    val assigned: List<WorkerRoutePoint>? = null,
+    val matched: Boolean = true,
+)
 
 /** Canonical outbound route. The return view never makes a routing request. */
-internal data class NativeWorkerRoute(val sections: List<WorkerRouteSection>) {
+internal data class NativeWorkerRoute(
+    val sections: List<WorkerRouteSection>,
+    val missingTransfers: Int = 0,
+) {
+    val unmatchedWork: Int get() = sections.count { !it.transfer && !it.matched }
+    val isComplete: Boolean get() = sections.isNotEmpty() && missingTransfers == 0 && unmatchedWork == 0
+
+    fun start(returning: Boolean): WorkerRoutePoint? = if (returning) {
+        sections.lastOrNull { !it.transfer }?.points?.lastOrNull()
+    } else {
+        sections.firstOrNull { !it.transfer }?.points?.firstOrNull()
+    }
+
     fun features(returning: Boolean): List<JsonObject> {
         val ordered = if (returning) sections.asReversed() else sections
         return ordered.map { section ->
@@ -51,23 +72,32 @@ internal data class NativeWorkerRoute(val sections: List<WorkerRouteSection>) {
                     add("coordinates", coordinates)
                 })
                 add("properties", JsonObject().apply {
-                    addProperty("kind", if (section.transfer) "transfer" else "work")
+                    addProperty("kind", when {
+                        section.transfer -> "transfer"
+                        section.matched -> "work"
+                        else -> "work_unmatched"
+                    })
                 })
             }
         }
     }
 
     fun matches(work: List<List<WorkerRoutePoint>>): Boolean {
+        if (!isComplete) return false
         var offset = 0
         var previousEnd: WorkerRoutePoint? = null
         for (line in work) {
-            if (previousEnd != null && previousEnd != line.first()) {
-                val transfer = sections.getOrNull(offset++) ?: return false
-                if (!transfer.transfer || !validTransfer(transfer.points)) return false
-            }
+            val transfer = sections.getOrNull(offset)?.takeIf { it.transfer }
+            if (transfer != null) offset++
             val section = sections.getOrNull(offset++) ?: return false
-            if (section.transfer || section.points != line) return false
-            previousEnd = line.last()
+            if (section.transfer || section.assigned != line || !followsWork(line, section.points)) return false
+            val start = section.points.first()
+            if (previousEnd != null && needsTransfer(previousEnd, start)) {
+                if (transfer == null || !connected(transfer.points, previousEnd, start)) return false
+            } else if (transfer != null) {
+                return false
+            }
+            previousEnd = section.points.last()
         }
         return offset == sections.size
     }
@@ -115,26 +145,182 @@ private fun JsonElement?.stringOrNull(): String? =
 private fun JsonElement?.numberOrNull(): Double? =
     this?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asDouble
 
-private fun validTransfer(points: List<WorkerRoutePoint>): Boolean =
+private fun validLine(points: List<WorkerRoutePoint>): Boolean =
     points.size >= 2 && points.all { it.isValid() } && points.any { it != points.first() }
+
+private const val WORK_CORRIDOR_METERS = 18.0
+private const val WORK_ENDPOINT_METERS = 15.0
+private const val BACKTRACK_METERS = 8.0
+private const val ROAD_ENDPOINT_METERS = 65.0
+private const val JOIN_METERS = 2.0
+private const val MAX_WAYPOINTS = 24
+private const val MAX_VALIDATION_VERTICES = 4096
+private const val MAX_ASSIGNMENT_REQUESTS = 64
+private const val ASSIGNMENT_BUDGET_NS = 90_000_000_000L
+private const val METERS_PER_DEGREE = 111_195.0
+
+private data class PlanePoint(val x: Double, val y: Double) {
+    fun distanceTo(other: PlanePoint): Double = hypot(x - other.x, y - other.y)
+}
+
+private class LocalPlane(private val origin: WorkerRoutePoint) {
+    private val longitudeScale = METERS_PER_DEGREE * cos(Math.toRadians(origin.latitude))
+
+    fun at(point: WorkerRoutePoint): PlanePoint = PlanePoint(
+        longitudeDelta(point.longitude, origin.longitude) * longitudeScale,
+        (point.latitude - origin.latitude) * METERS_PER_DEGREE,
+    )
+}
+
+private fun longitudeDelta(longitude: Double, from: Double): Double =
+    (longitude - from + 540.0) % 360.0 - 180.0
+
+private fun distance(a: WorkerRoutePoint, b: WorkerRoutePoint): Double =
+    LocalPlane(a).at(b).distanceTo(PlanePoint(0.0, 0.0))
+
+private fun needsTransfer(start: WorkerRoutePoint, finish: WorkerRoutePoint): Boolean =
+    distance(start, finish) > JOIN_METERS
+
+private fun connected(
+    points: List<WorkerRoutePoint>,
+    start: WorkerRoutePoint,
+    finish: WorkerRoutePoint,
+    startTolerance: Double = ROAD_ENDPOINT_METERS,
+): Boolean = validLine(points) && distance(start, points.first()) <= startTolerance &&
+    distance(finish, points.last()) <= ROAD_ENDPOINT_METERS
+
+private class MeasuredLine(val points: List<PlanePoint>) {
+    val offsets = DoubleArray(points.size).apply {
+        for (index in 1 until size) this[index] = this[index - 1] + points[index - 1].distanceTo(points[index])
+    }
+    val length: Double get() = offsets.last()
+
+    fun nearForward(point: PlanePoint, minOffset: Double): Double? {
+        var nearest: Double? = null
+        var bestDistance = WORK_CORRIDOR_METERS
+        for (index in 1 until points.size) {
+            val edgeLength = offsets[index] - offsets[index - 1]
+            if (edgeLength == 0.0 || offsets[index] < minOffset) continue
+            val start = points[index - 1]
+            val end = points[index]
+            val dx = end.x - start.x
+            val dy = end.y - start.y
+            val firstAllowed = ((minOffset - offsets[index - 1]) / edgeLength).coerceAtLeast(0.0)
+            val fraction = (((point.x - start.x) * dx + (point.y - start.y) * dy) / (edgeLength * edgeLength))
+                .coerceIn(firstAllowed.coerceAtMost(1.0), 1.0)
+            val projected = PlanePoint(start.x + fraction * dx, start.y + fraction * dy)
+            val distance = point.distanceTo(projected)
+            if (distance <= bestDistance) {
+                bestDistance = distance
+                nearest = offsets[index - 1] + edgeLength * fraction
+            }
+        }
+        return nearest
+    }
+
+    fun sampleNear(other: MeasuredLine): Boolean {
+        var furthest = 0.0
+        val spacing = maxOf(8.0, length / 2048.0)
+        for (index in 1 until points.size) {
+            val start = points[index - 1]
+            val end = points[index]
+            val steps = ceil((offsets[index] - offsets[index - 1]) / spacing).toInt().coerceAtLeast(1)
+            for (step in 1..steps) {
+                val portion = step.toDouble() / steps
+                val sample = PlanePoint(start.x + portion * (end.x - start.x), start.y + portion * (end.y - start.y))
+                val offset = other.nearForward(sample, furthest - BACKTRACK_METERS) ?: return false
+                furthest = maxOf(furthest, offset)
+            }
+        }
+        return true
+    }
+}
+
+internal fun followsWork(work: List<WorkerRoutePoint>, routed: List<WorkerRoutePoint>): Boolean {
+    if (work.size > MAX_VALIDATION_VERTICES || routed.size > MAX_VALIDATION_VERTICES ||
+        !validLine(work) || !validLine(routed)
+    ) return false
+    val plane = LocalPlane(work.first())
+    val assigned = MeasuredLine(work.map(plane::at))
+    val driven = MeasuredLine(routed.map(plane::at))
+    val lengthTolerance = (assigned.length * 0.2).coerceIn(10.0, 30.0)
+    val endpointTolerance = (assigned.length * 0.25).coerceIn(5.0, WORK_ENDPOINT_METERS)
+    return abs(assigned.length - driven.length) <= lengthTolerance &&
+        assigned.points.first().distanceTo(driven.points.first()) <= endpointTolerance &&
+        assigned.points.last().distanceTo(driven.points.last()) <= endpointTolerance &&
+        driven.sampleNear(assigned) && assigned.sampleNear(driven)
+}
+
+internal fun workWaypoints(line: List<WorkerRoutePoint>): List<WorkerRoutePoint> {
+    if (!validLine(line)) return emptyList()
+    val vertices = line.filterIndexed { index, point -> index == 0 || point != line[index - 1] }
+    val plane = LocalPlane(vertices.first())
+    val track = MeasuredLine(vertices.map(plane::at))
+    val count = maxOf(vertices.size, ceil(track.length / 35.0).toInt() + 1).coerceAtMost(MAX_WAYPOINTS)
+    if (count == vertices.size) return vertices
+    val original = if (vertices.size < MAX_WAYPOINTS) vertices.size else 2
+    val anchors = if (original == 2) {
+        mutableListOf(0.0 to vertices.first(), track.length to vertices.last())
+    } else {
+        vertices.mapIndexed { index, point -> track.offsets[index] to point }.toMutableList()
+    }
+    var segment = 1
+    val extras = count - original
+    for (index in 1..extras) {
+        val offset = track.length * index / (extras + 1)
+        while (segment < vertices.lastIndex && track.offsets[segment] <= offset) segment++
+        val a = vertices[segment - 1]
+        val b = vertices[segment]
+        val edge = track.offsets[segment] - track.offsets[segment - 1]
+        if (edge == 0.0) continue
+        val fraction = (offset - track.offsets[segment - 1]) / edge
+        val longitude = (a.longitude + longitudeDelta(b.longitude, a.longitude) * fraction + 540.0) % 360.0 - 180.0
+        val latitude = a.latitude + (b.latitude - a.latitude) * fraction
+        anchors.add(offset to WorkerRoutePoint(longitude, latitude))
+    }
+    val ordered = anchors.sortedBy { it.first }.map { it.second }
+    return ordered.filterIndexed { index, point -> index == 0 || point != ordered[index - 1] }
+}
 
 internal suspend fun buildWorkerRoute(
     work: List<List<WorkerRoutePoint>>,
     connect: suspend (WorkerRoutePoint, WorkerRoutePoint) -> List<WorkerRoutePoint>,
+    match: suspend (List<WorkerRoutePoint>) -> List<WorkerRoutePoint>,
 ): NativeWorkerRoute {
+    val started = System.nanoTime()
+    var requests = 0
+    suspend fun request(load: suspend () -> List<WorkerRoutePoint>): List<WorkerRoutePoint>? {
+        if (requests >= MAX_ASSIGNMENT_REQUESTS || System.nanoTime() - started >= ASSIGNMENT_BUDGET_NS) return null
+        requests++
+        return try {
+            load()
+        } catch (_: IOException) {
+            null
+        }
+    }
+
     val sections = mutableListOf<WorkerRouteSection>()
+    var missingTransfers = 0
     var previousEnd: WorkerRoutePoint? = null
     for (line in work) {
-        val start = line.first()
-        if (previousEnd != null && previousEnd != start) {
-            val transfer = connect(previousEnd, start)
-            if (!validTransfer(transfer)) throw IOException("No usable driving route")
-            sections.add(WorkerRouteSection(transfer, transfer = true))
+        val routedWork = request { match(line) }?.takeIf { candidate ->
+            withContext(Dispatchers.Default) { followsWork(line, candidate) }
         }
-        sections.add(WorkerRouteSection(line, transfer = false))
-        previousEnd = line.last()
+        val points = routedWork ?: line
+        val start = points.first()
+        val end = previousEnd
+        if (end != null && needsTransfer(end, start)) {
+            val transfer = request { connect(end, start) }?.takeIf { connected(it, end, start) }
+            if (transfer == null) {
+                missingTransfers++
+            } else {
+                sections.add(WorkerRouteSection(transfer, transfer = true))
+            }
+        }
+        sections.add(WorkerRouteSection(points, transfer = false, assigned = line, matched = routedWork != null))
+        previousEnd = points.last()
     }
-    return NativeWorkerRoute(sections)
+    return NativeWorkerRoute(sections, missingTransfers)
 }
 
 /** Called only after the Activity has started MapKit on its UI thread. */
@@ -143,7 +329,31 @@ internal class WorkerDrivingRouter {
         DirectionsFactory.getInstance().createDrivingRouter(DrivingRouterType.ONLINE)
     }
 
-    suspend fun connect(start: WorkerRoutePoint, finish: WorkerRoutePoint): List<WorkerRoutePoint> =
+    suspend fun connect(start: WorkerRoutePoint, finish: WorkerRoutePoint): List<WorkerRoutePoint> {
+        val points = requestRoute(listOf(start, finish))
+        if (!connected(points, start, finish)) throw IOException("No road connection between work sections")
+        return points
+    }
+
+    suspend fun matchWork(line: List<WorkerRoutePoint>): List<WorkerRoutePoint> =
+        requestRoute(workWaypoints(line))
+
+    suspend fun approach(current: WorkerRoutePoint, start: WorkerRoutePoint): List<WorkerRoutePoint> {
+        if (!current.isValid() || !start.isValid()) throw IOException("Invalid approach endpoints")
+        if (!needsTransfer(current, start)) return emptyList()
+        val points = requestRoute(listOf(current, start))
+        if (!connected(points, current, start, startTolerance = 150.0) ||
+            distance(points.last(), start) > WORK_CORRIDOR_METERS
+        ) throw IOException("No road connection to the work start")
+        return points
+    }
+
+    private suspend fun requestRoute(points: List<WorkerRoutePoint>): List<WorkerRoutePoint> {
+        if (points.size !in 2..MAX_WAYPOINTS || !validLine(points)) throw IOException("Invalid driving waypoints")
+        return requestDrivingRoute(points)
+    }
+
+    private suspend fun requestDrivingRoute(points: List<WorkerRoutePoint>): List<WorkerRoutePoint> =
         withContext(Dispatchers.Main.immediate) {
             val request = DrivingRequest()
             try {
@@ -160,8 +370,10 @@ internal class WorkerDrivingRouter {
                                 if (awaiting.isActive) awaiting.resumeWithException(IOException("MapKit driving request failed"))
                             }
                         }
-                        val waypoints = listOf(start, finish).map {
-                            RequestPoint(Point(it.latitude, it.longitude), RequestPointType.WAYPOINT, null, null, null)
+                        val waypoints = points.mapIndexed { index, point ->
+                            val type = if (index == 0 || index == points.lastIndex) RequestPointType.WAYPOINT
+                            else RequestPointType.VIAPOINT
+                            RequestPoint(Point(point.latitude, point.longitude), type, null, null, null)
                         }
                         request.listener = listener
                         request.session = router.requestRoutes(
@@ -197,7 +409,7 @@ internal class WorkerRouteCache(context: Context, private val backend: String) {
     private val gson = Gson()
 
     fun key(worker: String, id: Int, work: List<List<WorkerRoutePoint>>): String {
-        val identity = listOf(backend, worker, id.toString(), gson.toJson(work)).joinToString("\u0000")
+        val identity = listOf("matched-work-1", backend, worker, id.toString(), gson.toJson(work)).joinToString("\u0000")
         return MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
     }
@@ -213,6 +425,7 @@ internal class WorkerRouteCache(context: Context, private val backend: String) {
     }
 
     fun store(key: String, route: NativeWorkerRoute): Boolean = synchronized(preferences) {
+        if (!route.isComplete) return@synchronized false
         val time = System.currentTimeMillis()
         val text = gson.toJson(Record(time, route))
         if (text.length > MAX_CHARS) return@synchronized false

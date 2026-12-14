@@ -9,12 +9,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Test
 
 class NativeWorkerRouteTest {
     @Test
-    fun preservesEveryWorkingPointAndRoutesOnlyTheGap() = runBlocking {
+    fun requestsDrivingForAllWorkingLinesAndBetweenOnlySeparatedEnds() = runBlocking {
         val first = listOf(point(1.0), point(1.1), point(1.2))
         val adjoining = listOf(point(1.2), point(1.3))
         val separated = listOf(point(1.5), point(1.4))
@@ -22,14 +21,22 @@ class NativeWorkerRouteTest {
         val requested = mutableListOf<Pair<WorkerRoutePoint, WorkerRoutePoint>>()
         val nativeTransfer = listOf(point(1.301), point(1.33), point(1.497))
 
-        val route = buildWorkerRoute(work) { from, to ->
+        val matched = mutableListOf<List<WorkerRoutePoint>>()
+        val route = buildWorkerRoute(work, connect = { from, to ->
             requested.add(from to to)
-            nativeTransfer
-        }
+            listOf(from, point(1.33), to)
+        }, match = { line ->
+            matched.add(line)
+            line
+        })
 
         assertEquals(listOf(adjoining.last() to separated.first()), requested)
-        assertEquals(listOf(first, adjoining, nativeTransfer, separated), route.sections.map { it.points })
+        assertEquals(work, matched)
+        assertEquals(listOf(first, adjoining, listOf(adjoining.last(), nativeTransfer[1], separated.first()), separated),
+            route.sections.map { it.points })
         assertEquals(listOf(false, false, true, false), route.sections.map { it.transfer })
+        assertEquals(first.first(), route.start(returning = false))
+        assertEquals(separated.last(), route.start(returning = true))
         assertTrue(route.matches(work))
         assertFalse(route.matches(work.reversed()))
         assertFalse(NativeWorkerRoute(route.sections.filterNot { it.transfer }).matches(work))
@@ -44,22 +51,72 @@ class NativeWorkerRouteTest {
     }
 
     @Test
-    fun skipsNativeRouterWhenWholeTaskIsContinuous() = runBlocking {
+    fun buildsWorkingLinesEvenWhenNoTransferIsNeeded() = runBlocking {
         val work = listOf(listOf(point(1.0), point(1.1)), listOf(point(1.1), point(1.2)))
-        val route = buildWorkerRoute(work) { _, _ -> error("Connected lines should not use MapKit") }
+        var calls = 0
+        val route = buildWorkerRoute(work, connect = { _, _ -> error("Connected lines need no transfer") }, match = {
+            calls++
+            it
+        })
+        assertEquals(2, calls)
         assertTrue(route.matches(work))
         assertFalse(route.sections.any { it.transfer })
     }
 
     @Test
-    fun doesNotCreateStraightLineWhenTheProviderCannotRoute() = runBlocking {
-        val work = listOf(listOf(point(1.0), point(1.1)), listOf(point(1.15), point(1.2)))
-        try {
-            buildWorkerRoute(work) { _, _ -> emptyList() }
-            fail("Expected an unavailable route")
-        } catch (expected: IOException) {
-            assertEquals("No usable driving route", expected.message)
-        }
+    fun partialFailureKeepsRawAssignmentWithoutMakingItLookRouted() = runBlocking {
+        val work = listOf(listOf(point(1.0), point(1.001)), listOf(point(1.0015), point(1.002)))
+        val route = buildWorkerRoute(work, connect = { _, _ -> throw IOException("No connecting road") }, match = {
+            if (it == work[0]) it else it.reversed()
+        })
+        assertEquals(1, route.unmatchedWork)
+        assertEquals(1, route.missingTransfers)
+        assertFalse(route.isComplete)
+        assertEquals(listOf("work", "work_unmatched"), route.features(returning = false).map(::kind))
+        assertEquals(work, route.sections.map { it.points })
+        assertFalse(route.matches(work))
+    }
+
+    @Test
+    fun validatesOffsetRoadButRejectsDetourCornerCutAndWrongDirection() {
+        val a = point(1.0)
+        val b = point(1.001)
+        val c = WorkerRoutePoint(1.001, 55.001)
+        val work = listOf(a, b, c)
+        val close = work.map { it.copy(latitude = it.latitude + 0.000025) }
+        assertTrue(followsWork(work, close))
+        assertFalse(followsWork(work, listOf(a, c)))
+        assertFalse(followsWork(work, listOf(a, WorkerRoutePoint(1.0003, 54.9994), b, c)))
+        assertFalse(followsWork(work, work.reversed()))
+        assertFalse(followsWork(work, listOf(a, b, a, b, c)))
+    }
+
+    @Test
+    fun keepsWaypointBoundAndOrderedEndpoints() {
+        val line = (0..200).map { point(1.0 + it / 1000.0) }
+        val points = workWaypoints(line)
+        assertEquals(24, points.size)
+        assertEquals(line.first(), points.first())
+        assertEquals(line.last(), points.last())
+        assertTrue(points.zipWithNext().all { (a, b) -> a.longitude < b.longitude })
+        val short = listOf(point(1.0), point(1.0001), point(1.0002))
+        assertEquals(short, workWaypoints(short))
+        val closed = listOf(point(1.0), WorkerRoutePoint(1.0001, 55.0001), point(1.0))
+        assertEquals(closed, workWaypoints(closed))
+    }
+
+    @Test
+    fun boundsAssignmentRequestsWithoutDiscardingWork() = runBlocking {
+        val work = (0..80).map { index -> listOf(point(1.0 + index * 0.0003), point(1.0 + (index + 1) * 0.0003)) }
+        var calls = 0
+        val route = buildWorkerRoute(work, connect = { _, _ -> error("No gap") }, match = {
+            calls++
+            it
+        })
+        assertEquals(64, calls)
+        assertEquals(17, route.unmatchedWork)
+        assertEquals(81, route.sections.size)
+        assertEquals(work, route.sections.map { it.assigned })
     }
 
     @Test
