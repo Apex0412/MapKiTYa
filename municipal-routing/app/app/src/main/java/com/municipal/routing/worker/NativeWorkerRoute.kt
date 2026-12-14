@@ -210,7 +210,7 @@ private class MeasuredLine(val points: List<PlanePoint>) {
                 .coerceIn(firstAllowed.coerceAtMost(1.0), 1.0)
             val projected = PlanePoint(start.x + fraction * dx, start.y + fraction * dy)
             val distance = point.distanceTo(projected)
-            if (distance <= bestDistance) {
+            if (distance <= WORK_CORRIDOR_METERS && (nearest == null || distance < bestDistance)) {
                 bestDistance = distance
                 nearest = offsets[index - 1] + edgeLength * fraction
             }
@@ -252,7 +252,7 @@ internal fun followsWork(work: List<WorkerRoutePoint>, routed: List<WorkerRouteP
 }
 
 internal fun workWaypoints(line: List<WorkerRoutePoint>): List<WorkerRoutePoint> {
-    if (!validLine(line)) return emptyList()
+    if (line.size > MAX_VALIDATION_VERTICES || !validLine(line)) return emptyList()
     val vertices = line.filterIndexed { index, point -> index == 0 || point != line[index - 1] }
     val plane = LocalPlane(vertices.first())
     val track = MeasuredLine(vertices.map(plane::at))

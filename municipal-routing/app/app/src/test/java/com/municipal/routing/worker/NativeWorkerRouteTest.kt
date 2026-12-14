@@ -38,14 +38,14 @@ class NativeWorkerRouteTest {
         assertEquals(first.first(), route.start(returning = false))
         assertEquals(separated.last(), route.start(returning = true))
         assertTrue(route.matches(work))
-        assertFalse(route.matches(work.reversed()))
+        assertFalse(route.matches(work.asReversed()))
         assertFalse(NativeWorkerRoute(route.sections.filterNot { it.transfer }).matches(work))
 
         val outbound = route.features(returning = false)
         val returned = route.features(returning = true)
-        assertEquals(outbound.map(::kind).reversed(), returned.map(::kind))
+        assertEquals(outbound.map(::kind).asReversed(), returned.map(::kind))
         assertEquals(
-            outbound.map(::coordinates).reversed().map { it.reversed() },
+            outbound.map(::coordinates).asReversed().map { it.asReversed() },
             returned.map(::coordinates),
         )
     }
@@ -67,7 +67,7 @@ class NativeWorkerRouteTest {
     fun partialFailureKeepsRawAssignmentWithoutMakingItLookRouted() = runBlocking {
         val work = listOf(listOf(point(1.0), point(1.001)), listOf(point(1.0015), point(1.002)))
         val route = buildWorkerRoute(work, connect = { _, _ -> throw IOException("No connecting road") }, match = {
-            if (it == work[0]) it else it.reversed()
+            if (it == work[0]) it else it.asReversed()
         })
         assertEquals(1, route.unmatchedWork)
         assertEquals(1, route.missingTransfers)
@@ -87,7 +87,7 @@ class NativeWorkerRouteTest {
         assertTrue(followsWork(work, close))
         assertFalse(followsWork(work, listOf(a, c)))
         assertFalse(followsWork(work, listOf(a, WorkerRoutePoint(1.0003, 54.9994), b, c)))
-        assertFalse(followsWork(work, work.reversed()))
+        assertFalse(followsWork(work, work.asReversed()))
         assertFalse(followsWork(work, listOf(a, b, a, b, c)))
     }
 
