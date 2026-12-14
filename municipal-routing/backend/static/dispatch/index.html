@@ -118,6 +118,22 @@
               <input id="round-trip" type="checkbox" aria-labelledby="round-trip-label" aria-describedby="round-trip-help">
               <span><span id="round-trip-label">Туда и обратно</span><small id="round-trip-help">Вернуться к месту начала работы</small></span>
             </label>
+            <section class="time-estimate" aria-labelledby="estimate-heading">
+              <div class="field-heading">
+                <h3 id="estimate-heading">Оценка времени</h3>
+                <button class="text-button" id="estimate-time" type="button" disabled>Рассчитать</button>
+              </div>
+              <dl class="estimate-metrics" id="estimate-metrics" hidden>
+                <div><dt>Работа</dt><dd id="estimate-work"></dd></div>
+                <div><dt>Переезды</dt><dd id="estimate-transfers"></dd></div>
+                <div><dt>Всего</dt><dd id="estimate-total"></dd></div>
+              </dl>
+              <p class="feedback" id="estimate-message" role="status"></p>
+              <p class="estimate-source" id="estimate-source" hidden>
+                OSRM · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a> ·
+                <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">Исправить карту</a>
+              </p>
+            </section>
             <button class="primary" id="submit-task" type="submit" disabled>Выдать задание <span aria-hidden="true">→</span></button>
             <button class="secondary" id="open-plan" type="button" disabled><span class="ui-icon icon-split" aria-hidden="true"></span>Распределить автоматически</button>
             <p class="feedback" id="task-message" role="status"></p>

@@ -38,10 +38,14 @@ const state = {
   managedExecutor: null,
   savingExecutor: false,
   needsReplacement: false,
+  estimateRequested: false,
+  estimateKey: null,
+  estimateTimer: null,
+  estimateController: null,
 };
 
-async function request(path, payload, method = "POST") {
-  const options = { headers: { Accept: "application/json" } };
+async function request(path, payload, method = "POST", signal) {
+  const options = { headers: { Accept: "application/json" }, signal };
   if (payload !== undefined) {
     options.method = method;
     options.headers["Content-Type"] = "application/json";
@@ -203,7 +207,97 @@ function renderSelection() {
   byId("submit-task").disabled = noSelection || byId("task-form").dataset.sending === "true";
   byId("open-plan").disabled = noSelection || byId("task-form").dataset.sending === "true";
   updateRoadAccessibility();
+  refreshEstimate();
 }
+
+function cancelPendingEstimate() {
+  clearTimeout(state.estimateTimer);
+  state.estimateTimer = null;
+  state.estimateController?.abort();
+  state.estimateController = null;
+}
+
+function estimatedDuration(seconds) {
+  if (seconds <= 0) return "0 мин";
+  if (seconds < 60) return "Менее 1 мин";
+  const minutes = Math.round(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  if (!hours) return `${minutes} мин`;
+  return remainder ? `${hours} ч ${remainder} мин` : `${hours} ч`;
+}
+
+function showEstimate(estimate) {
+  byId("estimate-work").textContent = estimatedDuration(estimate.work_seconds);
+  byId("estimate-transfers").textContent = estimatedDuration(estimate.transfer_seconds);
+  byId("estimate-total").textContent = estimatedDuration(estimate.total_seconds);
+  byId("estimate-metrics").hidden = false;
+  byId("estimate-source").hidden = false;
+  byId("estimate-time").hidden = true;
+  const speed = new Intl.NumberFormat("ru-RU").format(estimate.work_speed_kmh ?? 0);
+  const basis = {
+    osrm: "Работа и переезды по дорожной сети.",
+    working_speed: `Работа со скоростью ${speed} км/ч. Переезды по дорожной сети.`,
+    mixed: `Часть работ по дорожной сети, остальные из расчёта ${speed} км/ч.`,
+  };
+  const trip = estimate.round_trip ? " С учётом возврата." : "";
+  message(byId("estimate-message"), `${basis[estimate.work_basis] ?? "Приблизительное время."}${trip}`);
+}
+
+function refreshEstimate(immediate = false) {
+  const features = Array.from(state.selection.values(), (entry) => entry.feature);
+  const button = byId("estimate-time");
+  const feedback = byId("estimate-message");
+  const onlyLines = features.length && features.every((feature) => ["LineString", "MultiLineString"].includes(feature.geometry?.type));
+  if (!onlyLines) {
+    cancelPendingEstimate();
+    state.estimateKey = null;
+    if (!features.length) state.estimateRequested = false;
+    button.hidden = false;
+    button.disabled = true;
+    byId("estimate-metrics").hidden = true;
+    byId("estimate-source").hidden = true;
+    message(feedback, features.length ? "Оценка доступна для линий и дорожных участков. Уберите зоны." : "");
+    return;
+  }
+  if (immediate) state.estimateRequested = true;
+  if (!state.estimateRequested) {
+    button.disabled = false;
+    message(feedback, "");
+    return;
+  }
+  const draft = { features, round_trip: byId("round-trip").checked };
+  const key = JSON.stringify(draft);
+  if (!immediate && key === state.estimateKey) return;
+  cancelPendingEstimate();
+  state.estimateKey = key;
+  button.hidden = false;
+  button.disabled = true;
+  byId("estimate-metrics").hidden = true;
+  byId("estimate-source").hidden = true;
+  message(feedback, "Рассчитываем время работы и переездов…");
+  state.estimateTimer = setTimeout(async () => {
+    state.estimateTimer = null;
+    const controller = new AbortController();
+    state.estimateController = controller;
+    try {
+      const { estimate } = await request("/api/dispatch/estimate", draft, "POST", controller.signal);
+      if (state.estimateController === controller) showEstimate(estimate);
+    } catch (error) {
+      if (state.estimateController !== controller) return;
+      const detail = error.status === 503
+        ? "Дорожный сервис временно недоступен. Повторите расчёт."
+        : "Не удалось оценить время. Проверьте участки или повторите расчёт.";
+      message(feedback, detail, true);
+      button.disabled = false;
+    } finally {
+      if (state.estimateController === controller) state.estimateController = null;
+    }
+  }, immediate ? 0 : 550);
+}
+
+byId("estimate-time").addEventListener("click", () => refreshEstimate(true));
+byId("round-trip").addEventListener("change", () => refreshEstimate());
 
 function setMode(mode) {
   if (state.mode === mode) return;
