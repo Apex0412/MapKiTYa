@@ -16,6 +16,7 @@ import com.yandex.mapkit.MapKitFactory
 import com.yandex.mapkit.ScreenPoint
 import com.yandex.mapkit.ScreenRect
 import com.yandex.mapkit.geometry.BoundingBox
+import com.yandex.mapkit.geometry.Geometry
 import com.yandex.mapkit.geometry.LinearRing
 import com.yandex.mapkit.geometry.Point
 import com.yandex.mapkit.geometry.Polygon
@@ -26,6 +27,7 @@ import com.yandex.mapkit.map.IconStyle
 import com.yandex.mapkit.map.MapLoadedListener
 import com.yandex.mapkit.mapview.MapView
 import com.yandex.runtime.image.ImageProvider
+import java.lang.ref.WeakReference
 
 /** Renders a task in the map area above the bottom sheet. */
 internal class WorkerMap(context: Context, onMapLoaded: () -> Unit) {
@@ -44,7 +46,7 @@ internal class WorkerMap(context: Context, onMapLoaded: () -> Unit) {
 
     init {
         map.isNightModeEnabled = true
-        map.setMapLoadedListener(listener)
+        map.setMapLoadedListener(WeakReference(listener))
         map.move(CameraPosition(Point(54.92, 37.42), 11f, 0f, 0f))
     }
 
@@ -92,7 +94,7 @@ internal class WorkerMap(context: Context, onMapLoaded: () -> Unit) {
         val square = BoundingBox(Point(south, west), Point(north, east))
         val inset = minOf(view.width, view.height) * 0.13f
         val padded = ScreenRect(ScreenPoint(inset, inset), ScreenPoint(view.width - inset, view.height - inset))
-        val camera = map.cameraPosition(square, padded)
+        val camera = map.cameraPosition(Geometry.fromBoundingBox(square), padded)
         map.move(CameraPosition(camera.target, minOf(camera.zoom, 17f), 0f, 0f))
     }
 
@@ -128,9 +130,17 @@ internal class WorkerMap(context: Context, onMapLoaded: () -> Unit) {
         val anchor = IconStyle().setAnchor(PointF(0.5f, 1f))
         val start = positions.first()
         val finish = positions.last()
-        collection.addPlacemark(start, startMark, anchor).zIndex = 4f
+        collection.addPlacemark().apply {
+            geometry = start
+            setIcon(startMark, anchor)
+            zIndex = 4f
+        }
         if (start.latitude != finish.latitude || start.longitude != finish.longitude) {
-            collection.addPlacemark(finish, finishMark, anchor).zIndex = 4f
+            collection.addPlacemark().apply {
+                geometry = finish
+                setIcon(finishMark, anchor)
+                zIndex = 4f
+            }
         }
     }
 
