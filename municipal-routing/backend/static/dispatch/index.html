@@ -7,8 +7,10 @@
   <link rel="stylesheet" href="/static/brand/manrope.css">
   <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="/static/dispatch/style.css">
+  <link rel="stylesheet" href="/static/dispatch/analytics.css">
   <script defer src="/static/vendor/leaflet/leaflet.js"></script>
   <script defer src="/static/dispatch/app.js"></script>
+  <script defer src="/static/dispatch/analytics.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -21,6 +23,7 @@
           <button class="switch-button" id="show-compose" type="button" aria-pressed="true" title="Создать задание"><span class="ui-icon icon-plus" aria-hidden="true"></span>Создать</button>
           <button class="switch-button" id="show-tasks" type="button" aria-pressed="false" title="Выданные задания"><span class="ui-icon icon-list" aria-hidden="true"></span>Выданные</button>
         </div>
+        <button class="analytics-trigger" id="show-analytics" type="button" aria-haspopup="dialog" aria-controls="analytics-dialog" title="Аналитика"><span class="ui-icon icon-analytics" aria-hidden="true"></span><span class="analytics-trigger-label">Аналитика</span></button>
         <button id="manage-executors" type="button" title="Исполнители"><span class="ui-icon icon-people" aria-hidden="true"></span>Исполнители</button>
       </nav>
       <button class="topbar-button" id="logout" type="button" hidden><span class="ui-icon icon-exit" aria-hidden="true"></span>Выйти</button>
@@ -236,6 +239,29 @@
     <p class="feedback" id="plan-message" role="status"></p>
     <ul class="plan-results" id="plan-results" aria-label="Предварительное распределение"></ul>
     <button class="primary" id="submit-plan" type="button" hidden>Назначить задания</button>
+  </dialog>
+
+  <dialog class="analytics-dialog" id="analytics-dialog" aria-labelledby="analytics-heading">
+    <header class="analytics-header">
+      <div class="analytics-heading-copy">
+        <h2 id="analytics-heading">Аналитика работ</h2>
+        <p>Покрытие по GPS показывает долю пройденных назначенных линий. Для заданий туда и обратно учитываются оба направления.</p>
+      </div>
+      <button class="analytics-close" id="close-analytics" type="button" aria-label="Закрыть аналитику" autofocus>×</button>
+    </header>
+    <div class="analytics-body">
+      <div class="analytics-tools">
+        <p class="analytics-time" id="analytics-time" hidden></p>
+        <button class="analytics-refresh" id="refresh-analytics" type="button">
+          <span class="ui-icon icon-analytics-refresh" aria-hidden="true"></span>Обновить
+        </button>
+      </div>
+      <p class="analytics-feedback" id="analytics-feedback" role="status" hidden></p>
+      <div id="analytics-content" hidden>
+        <dl class="analytics-metrics" id="analytics-totals" aria-label="Сводка заданий"></dl>
+        <section class="analytics-executors" id="analytics-executors" aria-label="Прогресс по исполнителям"></section>
+      </div>
+    </div>
   </dialog>
 </body>
 </html>
