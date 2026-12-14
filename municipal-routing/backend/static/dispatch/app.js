@@ -77,7 +77,7 @@ function initializeMap() {
     }
     return;
   }
-  state.map = L.map("map", { zoomControl: false, worldCopyJump: true }).setView([54.955, 37.417], 16);
+  state.map = L.map("map", { zoomControl: false, worldCopyJump: true }).setView([54.9155, 37.416], 18);
   L.control.zoom({ position: "bottomright", zoomInTitle: "Приблизить", zoomOutTitle: "Отдалить" })
     .addTo(state.map);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -287,7 +287,7 @@ async function loadRoads(fromFile = false) {
       east: bounds.getEast(),
       north: bounds.getNorth(),
     });
-    const { features = [], truncated } = await request(fromFile ? "/roads" : `/api/dispatch/roads?${query}`);
+    const { features = [], truncated, source } = await request(fromFile ? "/roads" : `/api/dispatch/roads?${query}`);
     if (state.sessionGeneration !== generation) return;
     const lines = features.filter((feature) => feature.geometry && ["LineString", "MultiLineString"].includes(feature.geometry.type));
     state.roads.clearLayers();
@@ -297,8 +297,9 @@ async function loadRoads(fromFile = false) {
     if (!lines.length) {
       mapMessage("В этой области участки не найдены. Переместите карту или нарисуйте свой участок.");
     } else {
-      const detail = truncated ? "Приблизьте карту, чтобы увидеть остальные." : "Выберите нужные.";
-      mapMessage(`Загружено дорожных участков: ${lines.length}. ${detail}`);
+      const detail = truncated ? "Показана часть видимой области." : "Выберите нужные.";
+      const origin = source === "snapshot" ? " из локальной выгрузки OpenStreetMap" : "";
+      mapMessage(`Загружено${origin}: ${lines.length} дорожных участков. ${detail}`);
     }
   } catch (error) {
     if (state.sessionGeneration === generation) {

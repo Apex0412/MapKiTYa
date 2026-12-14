@@ -6,6 +6,7 @@ import json
 import math
 import os
 from collections import OrderedDict
+from pathlib import Path
 from threading import Lock
 from time import monotonic
 
@@ -187,9 +188,54 @@ def _road_features(elements, bounds):
     return features, len(elements) > MAX_WAYS
 
 
+def _read_snapshot(filename):
+    if not filename:
+        return None
+    try:
+        with Path(filename).open("rb") as handle:
+            binary = handle.read(MAX_RESPONSE_BYTES + 1)
+        if len(binary) > MAX_RESPONSE_BYTES:
+            raise ValueError("Road snapshot is too large.")
+        document = json.loads(binary)
+        if document["type"] != "FeatureCollection" or not isinstance(document["features"], list):
+            raise ValueError("Expected a road FeatureCollection.")
+        west, south, east, north = document["bbox"]
+        bounds = _validated_bounds(dict(west=west, south=south, east=east, north=north))
+        records = []
+        for feature in document["features"][:MAX_FEATURES]:
+            geometry = feature["geometry"]
+            if feature.get("type") != "Feature" or geometry["type"] != "LineString":
+                continue
+            line = LineString(geometry["coordinates"])
+            if line.is_valid and not line.is_empty:
+                records.append((feature, line))
+        return (box(*bounds), records)
+    except (KeyError, TypeError, ValueError, OSError) as exc:
+        logger.warning("Configured road snapshot could not be loaded: %s", type(exc).__name__)
+        return None
+
+
+def _snapshot_payload(snapshot, viewport):
+    if not snapshot or not snapshot[0].intersects(viewport):
+        return None
+    coverage, records = snapshot
+    features = [feature for feature, line in records if line.intersects(viewport)]
+    if not features and not coverage.covers(viewport):
+        return None
+    return {
+        "features": features,
+        "truncated": not coverage.covers(viewport),
+        "attribution": ATTRIBUTION,
+        "attribution_url": ATTRIBUTION_URL,
+        "license": "ODbL-1.0",
+        "source": "snapshot",
+    }
+
+
 def register_dispatch_roads(blueprint, require_dispatcher):
     """Register an authenticated neighbourhood road query on the dispatch API."""
     endpoint = os.getenv("DISPATCH_OVERPASS_URL") or DEFAULT_OVERPASS_URL
+    snapshot = _read_snapshot(os.getenv("DISPATCH_ROADS_SNAPSHOT"))
     cache = OrderedDict()
     lock = Lock()
     loading = False
@@ -203,6 +249,9 @@ def register_dispatch_roads(blueprint, require_dispatcher):
             bounds = _validated_bounds(request.args)
         except ValueError as exc:
             return error_response(str(exc))
+        snapshot_payload = _snapshot_payload(snapshot, box(*bounds))
+        if snapshot_payload and not snapshot_payload["truncated"]:
+            return success_response(snapshot_payload)
 
         with lock:
             now = monotonic()
@@ -211,6 +260,8 @@ def register_dispatch_roads(blueprint, require_dispatcher):
                 cache.move_to_end(bounds)
                 return success_response(cached[1])
             if loading or now < retry_after:
+                if snapshot_payload:
+                    return success_response(snapshot_payload)
                 return error_response("The road provider is busy. Try again in a few seconds.", 503)
             loading = True
 
@@ -233,6 +284,8 @@ def register_dispatch_roads(blueprint, require_dispatcher):
         except RoadsUnavailable as exc:
             with lock:
                 retry_after = monotonic() + RETRY_DELAY_SECONDS
+            if snapshot_payload:
+                return success_response(snapshot_payload)
             return error_response(str(exc), 503)
         finally:
             with lock:
