@@ -38,7 +38,7 @@ Open the [worker portal](http://127.0.0.1:5000/worker/) using the server address
 
 ## Android client
 
-1. Open the `app` directory in Android Studio with JDK 17 and Android SDK 34.
+1. Open the `app` directory in Android Studio with JDK 17 and Android SDK 35.
 2. Set `YANDEX_MAPKIT_KEY` in the local `app/local.properties` file or as a Gradle property. Use a key from the Yandex MapKit developer dashboard. The build embeds the key in the Android app.
 3. Keep the default address `http://10.0.2.2:5000/` for the emulator. To use another address, set `BACKEND_BASE_URL` in the same place. Use HTTPS for `release` builds.
 4. Run the debug build from Android Studio. Sign in with the worker access code and open an assignment to view its work sections and instructions.

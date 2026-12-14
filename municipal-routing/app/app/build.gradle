@@ -16,7 +16,7 @@ def backendUrl = providers.gradleProperty('BACKEND_BASE_URL')
 
 android {
     namespace 'com.municipal.routing'
-    compileSdk 34
+    compileSdk 35
 
     defaultConfig {
         applicationId "com.municipal.routing"
@@ -69,7 +69,7 @@ dependencies {
     implementation 'com.squareup.okhttp3:logging-interceptor:4.11.0'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.1'
 
-    implementation 'com.yandex.android:maps.mobile:4.3.1-full'
+    implementation 'com.yandex.android:maps.mobile:4.45.0-full'
 
     testImplementation 'junit:junit:4.13.2'
     androidTestImplementation 'androidx.test.ext:junit:1.1.5'
