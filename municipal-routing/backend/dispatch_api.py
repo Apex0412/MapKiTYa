@@ -1,0 +1,535 @@
+"""Local dispatch and executor workflows backed by SQLite."""
+from __future__ import annotations
+
+import hmac
+import json
+import os
+import secrets
+import sqlite3
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from functools import wraps
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from flask import Blueprint, Flask, current_app, jsonify, redirect, request, session, url_for
+from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
+
+from utils import DATA_DIR
+
+
+dispatch_blueprint = Blueprint("dispatch_api", __name__, url_prefix="/api/dispatch")
+worker_blueprint = Blueprint("worker_api", __name__, url_prefix="/api/worker")
+pages_blueprint = Blueprint("dispatch_pages", __name__)
+
+CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+LOGIN_LIMIT = 10
+LOGIN_WINDOW = 300
+MAX_REQUEST_BYTES = 2 * 1024 * 1024
+MAX_FEATURES = 256
+MAX_POSITIONS = 20_000
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS executors (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    code_digest BLOB NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY,
+    executor_id INTEGER NOT NULL REFERENCES executors(id),
+    title TEXT NOT NULL,
+    instructions TEXT NOT NULL,
+    features TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('assigned', 'in_progress', 'completed')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    started_at TEXT,
+    completed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS tasks_executor_id ON tasks (executor_id, id);
+CREATE TABLE IF NOT EXISTS login_attempts (
+    role TEXT NOT NULL,
+    address TEXT NOT NULL,
+    window_start INTEGER NOT NULL,
+    attempts INTEGER NOT NULL,
+    PRIMARY KEY (role, address)
+);
+"""
+
+TASK_QUERY = """
+SELECT tasks.*, executors.name AS executor_name
+FROM tasks JOIN executors ON executors.id = tasks.executor_id
+"""
+
+
+@dataclass(frozen=True)
+class DispatchStore:
+    database: Path
+    secret: bytes
+    password_digest: bytes
+
+    def digest(self, role: str, credential: str) -> bytes:
+        return hmac.digest(self.secret, f"{role}\0{credential}".encode(), "sha256")
+
+
+@contextmanager
+def database(path: Path, write: bool = False):
+    connection = sqlite3.connect(path, timeout=5)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    try:
+        with connection:
+            if write:
+                connection.execute("BEGIN IMMEDIATE")
+            yield connection
+    finally:
+        connection.close()
+
+
+def store() -> DispatchStore:
+    return current_app.extensions["mapkitya_dispatch"]
+
+
+def private_value(path: Path, generate) -> str:
+    """Load a local credential or atomically save a newly generated one."""
+
+    if path.exists():
+        return path.read_text(encoding="utf-8").rstrip("\r\n")
+    value = generate()
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as temporary:
+        temporary_path = Path(temporary.name)
+        temporary.write(value + "\n")
+    try:
+        temporary_path.replace(path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+    return value
+
+
+def register_dispatch_api(app: Flask, register_roads=None) -> None:
+    """Initialize private local state and attach dispatch pages and APIs."""
+
+    database_override = os.getenv("MAPKITYA_DISPATCH_DB")
+    state_override = os.getenv("MAPKITYA_DISPATCH_STATE_DIR")
+    if state_override:
+        state_directory = Path(state_override)
+    elif database_override:
+        state_directory = Path(database_override).parent
+    else:
+        state_directory = DATA_DIR / "dispatch"
+    database_path = (Path(database_override) if database_override else state_directory / "dispatch.sqlite3").resolve()
+    state_directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    database_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+    with database(database_path) as connection:
+        connection.executescript(SCHEMA)
+
+    with database(database_path, write=True):
+        secret = bytes.fromhex(private_value(state_directory / "session-secret", lambda: secrets.token_hex(32)))
+        password = os.getenv("MAPKITYA_DISPATCH_PASSWORD")
+        if not password:
+            password = private_value(state_directory / "dispatcher-password.txt", lambda: secrets.token_urlsafe(24))
+        password_digest = hmac.digest(secret, f"dispatcher\0{password}".encode(), "sha256")
+
+    if len(secret) < 32 or not 1 <= len(password) <= 512:
+        raise ValueError("Dispatch session secret or dispatcher password has an invalid size.")
+    app.extensions["mapkitya_dispatch"] = DispatchStore(database_path, secret, password_digest)
+    app.secret_key = secret
+    app.config.update(
+        SESSION_COOKIE_NAME="mapkitya_dispatch",
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Strict",
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+    )
+    app.register_error_handler(HTTPException, api_http_error)
+    if register_roads is not None:
+        register_roads(dispatch_blueprint, require_dispatcher)
+    for blueprint in (dispatch_blueprint, worker_blueprint, pages_blueprint):
+        app.register_blueprint(blueprint)
+
+
+def fail(message: str, status: int = 400):
+    return jsonify(ok=False, error=message), status
+
+
+def api_http_error(error: HTTPException):
+    if request.path.startswith(("/api/dispatch/", "/api/worker/")):
+        response = error.get_response()
+        response.set_data(json.dumps({"ok": False, "error": error.description}))
+        response.mimetype = "application/json"
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    return error
+
+
+class InvalidInput(ValueError):
+    """A field has invalid input for this workflow."""
+
+
+@dispatch_blueprint.errorhandler(InvalidInput)
+@worker_blueprint.errorhandler(InvalidInput)
+def invalid_input(error: InvalidInput):
+    return fail(str(error))
+
+
+@dispatch_blueprint.errorhandler(RequestEntityTooLarge)
+@worker_blueprint.errorhandler(RequestEntityTooLarge)
+def oversized_request(_error):
+    return fail("The request is too large.", 413)
+
+
+@dispatch_blueprint.before_request
+@worker_blueprint.before_request
+def validate_request():
+    origin = request.headers.get("Origin")
+    if (
+        (origin is not None and origin.lower() != request.host_url.rstrip("/").lower())
+        or request.headers.get("Sec-Fetch-Site") in {"cross-site", "same-site"}
+    ):
+        return fail("Open this API from the local MapKiTYa site.", 403)
+    request.max_content_length = MAX_REQUEST_BYTES
+    logout_without_body = request.endpoint in {"dispatch_api.dispatcher_logout", "worker_api.worker_logout"} and not request.content_length
+    if request.method == "POST" and not request.is_json and not logout_without_body:
+        return fail("Send a JSON object.", 415)
+    return None
+
+
+@dispatch_blueprint.after_request
+@worker_blueprint.after_request
+def private_response(response):
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def payload() -> dict:
+    try:
+        value = request.get_json(silent=True)
+    except RecursionError as exc:
+        raise InvalidInput("The JSON object is nested too deeply.") from exc
+    if not isinstance(value, dict):
+        raise InvalidInput("Send a JSON object.")
+    return value
+
+
+def field_text(value, label: str, limit: int, required: bool = True) -> str:
+    if not isinstance(value, str) or len(value) > limit:
+        raise InvalidInput(f"{label} must use at most {limit} characters.")
+    value = value.strip()
+    if required and not value:
+        raise InvalidInput(f"Enter {label.lower()}.")
+    try:
+        value.encode()
+    except UnicodeError as exc:
+        raise InvalidInput(f"{label} contains invalid characters.") from exc
+    return value
+
+
+def require_role(role: str):
+    def decorate(handler):
+        @wraps(handler)
+        def protected(*args, **kwargs):
+            if session.get("role") != role:
+                return fail("Sign in to continue.", 401 if not session.get("role") else 403)
+            return handler(*args, **kwargs)
+
+        return protected
+
+    return decorate
+
+
+require_dispatcher = require_role("dispatcher")
+require_worker = require_role("worker")
+
+
+def login_attempt(role: str):
+    now = int(time.time())
+    address = request.remote_addr or "local"
+    with database(store().database, write=True) as connection:
+        connection.execute("DELETE FROM login_attempts WHERE window_start <= ?", (now - LOGIN_WINDOW,))
+        attempt = connection.execute(
+            "SELECT window_start, attempts FROM login_attempts WHERE role = ? AND address = ?",
+            (role, address),
+        ).fetchone()
+        if attempt and attempt["attempts"] >= LOGIN_LIMIT:
+            response, status = fail("Too many attempts. Try again in a few minutes.", 429)
+            response.headers["Retry-After"] = str(attempt["window_start"] + LOGIN_WINDOW - now)
+            return response, status
+        connection.execute(
+            """INSERT INTO login_attempts (role, address, window_start, attempts) VALUES (?, ?, ?, 1)
+               ON CONFLICT (role, address) DO UPDATE SET attempts = attempts + 1""",
+            (role, address, now),
+        )
+    return None
+
+
+def sign_in(role: str, name: str, executor_id: int | None = None):
+    session.clear()
+    session.permanent = True
+    session.update(role=role, name=name)
+    if executor_id is not None:
+        session["executor_id"] = executor_id
+    return jsonify(ok=True, authenticated=True, name=name)
+
+
+def session_status(role: str):
+    if session.get("role") == role:
+        return jsonify(ok=True, authenticated=True, name=session["name"])
+    return jsonify(ok=True, authenticated=False)
+
+
+def sign_out(role: str):
+    if session.get("role") == role:
+        session.clear()
+    return jsonify(ok=True, authenticated=False)
+
+
+@pages_blueprint.get("/")
+def index():
+    return redirect(url_for("dispatch_pages.dispatch_page"))
+
+
+@pages_blueprint.get("/dispatch/", defaults={"filename": "index.html"})
+@pages_blueprint.get("/dispatch/<path:filename>")
+def dispatch_page(filename):
+    return current_app.send_static_file(f"dispatch/{filename}")
+
+
+@pages_blueprint.get("/worker/", defaults={"filename": "index.html"})
+@pages_blueprint.get("/worker/<path:filename>")
+def worker_page(filename):
+    return current_app.send_static_file(f"worker/{filename}")
+
+
+@dispatch_blueprint.get("/session")
+def dispatcher_session():
+    return session_status("dispatcher")
+
+
+@worker_blueprint.get("/session")
+def worker_session():
+    return session_status("worker")
+
+
+@dispatch_blueprint.post("/login")
+def dispatcher_login():
+    limited = login_attempt("dispatcher")
+    if limited is not None:
+        return limited
+    password = payload().get("password")
+    if not isinstance(password, str) or not 1 <= len(password) <= 512:
+        return fail("Enter the dispatcher password.")
+    dispatch = store()
+    try:
+        digest = dispatch.digest("dispatcher", password)
+    except UnicodeError:
+        return fail("The dispatcher password is incorrect.", 401)
+    if not hmac.compare_digest(digest, dispatch.password_digest):
+        return fail("The dispatcher password is incorrect.", 401)
+    return sign_in("dispatcher", "Dispatcher")
+
+
+@worker_blueprint.post("/login")
+def worker_login():
+    limited = login_attempt("worker")
+    if limited is not None:
+        return limited
+    raw_code = payload().get("code")
+    if not isinstance(raw_code, str) or not 1 <= len(raw_code) <= 64:
+        return fail("Enter your executor code.")
+    code = "".join(raw_code.upper().replace("-", "").split())
+    if len(code) != 12 or any(char not in CODE_ALPHABET for char in code):
+        return fail("The executor code is incorrect.", 401)
+    dispatch = store()
+    with database(dispatch.database) as connection:
+        executor = connection.execute(
+            "SELECT id, name FROM executors WHERE code_digest = ?", (dispatch.digest("worker", code),)
+        ).fetchone()
+    if executor is None:
+        return fail("The executor code is incorrect.", 401)
+    return sign_in("worker", executor["name"], executor["id"])
+
+
+@dispatch_blueprint.post("/logout")
+def dispatcher_logout():
+    return sign_out("dispatcher")
+
+
+@worker_blueprint.post("/logout")
+def worker_logout():
+    return sign_out("worker")
+
+
+@dispatch_blueprint.get("/executors")
+@require_dispatcher
+def list_executors():
+    with database(store().database) as connection:
+        executors = connection.execute("SELECT id, name FROM executors ORDER BY id").fetchall()
+    return jsonify(ok=True, executors=[dict(executor) for executor in executors])
+
+
+@dispatch_blueprint.post("/executors")
+@require_dispatcher
+def add_executor():
+    name = field_text(payload().get("name"), "Name", 100)
+    dispatch = store()
+    with database(dispatch.database, write=True) as connection:
+        for _ in range(3):
+            code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(12))
+            insert = connection.execute(
+                "INSERT INTO executors (name, code_digest) VALUES (?, ?) ON CONFLICT (code_digest) DO NOTHING",
+                (name, dispatch.digest("worker", code)),
+            )
+            if insert.rowcount:
+                formatted_code = "-".join(code[index:index + 4] for index in range(0, 12, 4))
+                return jsonify(ok=True, executor={"id": insert.lastrowid, "name": name}, code=formatted_code), 201
+    return fail("Could not create an executor code. Try again.", 503)
+
+
+def geojson_position(value) -> bool:
+    return (
+        isinstance(value, list)
+        and 2 <= len(value) <= 3
+        and all(type(number) in {int, float} and abs(number) < 10**12 for number in value)
+        and -180 <= value[0] <= 180
+        and -90 <= value[1] <= 90
+    )
+
+
+def path_size(value, minimum: int, ring: bool = False) -> int:
+    if (
+        not isinstance(value, list)
+        or len(value) < minimum
+        or (ring and value[0] != value[-1])
+        or not all(geojson_position(position) for position in value)
+    ):
+        raise InvalidInput("A map feature has invalid coordinates.")
+    return len(value)
+
+
+def geometry_size(geometry) -> int:
+    if not isinstance(geometry, dict):
+        raise InvalidInput("A map feature needs a geometry.")
+    kind, coordinates = geometry.get("type"), geometry.get("coordinates")
+    if kind == "Point":
+        return path_size([coordinates], minimum=1)
+    if kind == "MultiPoint":
+        return path_size(coordinates, minimum=1)
+    if kind == "LineString":
+        return path_size(coordinates, minimum=2)
+    if kind == "MultiLineString":
+        if not isinstance(coordinates, list) or not coordinates:
+            raise InvalidInput("A map feature has invalid coordinates.")
+        return sum(path_size(line, minimum=2) for line in coordinates)
+    if kind in ("Polygon", "MultiPolygon"):
+        polygons = [coordinates] if kind == "Polygon" else coordinates
+        if not isinstance(polygons, list) or not polygons:
+            raise InvalidInput("A map feature has invalid coordinates.")
+        total = 0
+        for rings in polygons:
+            if not isinstance(rings, list) or not rings:
+                raise InvalidInput("A map feature has invalid coordinates.")
+            total += sum(path_size(ring, minimum=4, ring=True) for ring in rings)
+        return total
+    raise InvalidInput("Unsupported geometry in the map features.")
+
+
+def serialized_features(features) -> str:
+    if not isinstance(features, list) or len(features) > MAX_FEATURES:
+        raise InvalidInput(f"Features must be a list of up to {MAX_FEATURES} GeoJSON features.")
+    size = 0
+    for feature in features:
+        if not isinstance(feature, dict) or feature.get("type") != "Feature":
+            raise InvalidInput("Map selections must be GeoJSON features.")
+        if feature.get("properties") is not None and not isinstance(feature["properties"], dict):
+            raise InvalidInput("Map feature properties must be a JSON object.")
+        size += geometry_size(feature.get("geometry"))
+        if size > MAX_POSITIONS:
+            raise InvalidInput(f"Map features may contain up to {MAX_POSITIONS} positions.")
+    try:
+        return json.dumps(features, allow_nan=False, separators=(",", ":"))
+    except (ValueError, RecursionError) as exc:
+        raise InvalidInput("A map feature cannot be stored as JSON.") from exc
+
+
+def task_data(row: sqlite3.Row) -> dict:
+    task = dict(row)
+    task["features"] = json.loads(task["features"])
+    return task
+
+
+def now_utc() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+@dispatch_blueprint.get("/tasks")
+@require_dispatcher
+def list_dispatch_tasks():
+    with database(store().database) as connection:
+        rows = connection.execute(f"{TASK_QUERY} ORDER BY tasks.id DESC").fetchall()
+    return jsonify(ok=True, tasks=[task_data(row) for row in rows])
+
+
+@dispatch_blueprint.post("/tasks")
+@require_dispatcher
+def create_task():
+    data = payload()
+    executor_id = data.get("executor_id")
+    if type(executor_id) is not int or not 0 < executor_id < 2**63:
+        return fail("Choose an executor.")
+    title = field_text(data.get("title"), "Title", 160)
+    instructions = field_text(data.get("instructions", ""), "Instructions", 4000, required=False)
+    features = serialized_features(data.get("features", []))
+    timestamp = now_utc()
+    with database(store().database, write=True) as connection:
+        if connection.execute("SELECT id FROM executors WHERE id = ?", (executor_id,)).fetchone() is None:
+            return fail("Executor not found.", 404)
+        insert = connection.execute(
+            """INSERT INTO tasks (executor_id, title, instructions, features, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, 'assigned', ?, ?)""",
+            (executor_id, title, instructions, features, timestamp, timestamp),
+        )
+        row = connection.execute(f"{TASK_QUERY} WHERE tasks.id = ?", (insert.lastrowid,)).fetchone()
+    return jsonify(ok=True, task=task_data(row)), 201
+
+
+@worker_blueprint.get("/tasks")
+@require_worker
+def list_worker_tasks():
+    with database(store().database) as connection:
+        rows = connection.execute(
+            f"{TASK_QUERY} WHERE tasks.executor_id = ? ORDER BY tasks.id DESC", (session["executor_id"],)
+        ).fetchall()
+    return jsonify(ok=True, tasks=[task_data(row) for row in rows])
+
+
+@worker_blueprint.post("/tasks/<int:task_id>/status")
+@require_worker
+def update_task_status(task_id: int):
+    status = payload().get("status")
+    if status not in ("in_progress", "completed"):
+        return fail("Choose an allowed task status.")
+    if not 0 < task_id < 2**63:
+        return fail("Task not found.", 404)
+    with database(store().database, write=True) as connection:
+        row = connection.execute(
+            f"{TASK_QUERY} WHERE tasks.id = ? AND tasks.executor_id = ?", (task_id, session["executor_id"])
+        ).fetchone()
+        if row is None:
+            return fail("Task not found.", 404)
+        if row["status"] == status:
+            return jsonify(ok=True, task=task_data(row))
+        required_status = "assigned" if status == "in_progress" else "in_progress"
+        if row["status"] != required_status:
+            return fail("This task cannot move to the requested status.", 409)
+        timestamp = now_utc()
+        started_at = timestamp if status == "in_progress" else row["started_at"]
+        completed_at = timestamp if status == "completed" else None
+        connection.execute(
+            "UPDATE tasks SET status = ?, updated_at = ?, started_at = ?, completed_at = ? WHERE id = ?",
+            (status, timestamp, started_at, completed_at, task_id),
+        )
+        row = connection.execute(f"{TASK_QUERY} WHERE tasks.id = ?", (task_id,)).fetchone()
+    return jsonify(ok=True, task=task_data(row))

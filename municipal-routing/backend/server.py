@@ -10,6 +10,7 @@ from flask_cors import CORS
 from shapely.geometry import Point
 
 from config import CONFIG
+from dispatch_api import register_dispatch_api
 from exports import export_static_map_url, save_geojson, save_kml
 from grid_builder import GridCell, build_grid
 from kml_tools import parse_lines_kml, parse_polygon_kml
@@ -34,9 +35,10 @@ from utils import (
 
 
 app = Flask(__name__)
-CORS(app)
+CORS(app, resources={r"^/(?!api/(?:dispatch|worker)(?:/|$)).*": {"origins": "*"}})
 
 ensure_directories()
+register_dispatch_api(app)
 
 
 STATE: Dict[str, Optional[object]] = {
