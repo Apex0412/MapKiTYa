@@ -28,15 +28,15 @@ puck.className = "gps-puck";
 const gpsIcon = L.divIcon({ html: puck, className: "gps-icon", iconSize: [38, 38], iconAnchor: [19, 19] });
 let marker = null;
 let following = true;
-let top = 0;
-let bottom = 0;
+let paddingTop = 0;
+let paddingBottom = 0;
 
 function positionCamera() {
   if (!marker) return;
   const target = marker.getLatLng();
   const zoom = Math.max(map.getZoom(), 16);
   const projection = map.project(target, zoom);
-  const desiredPuckOffset = Math.min(Math.round(map.getSize().y * .14), 90) + (top - bottom) / 2;
+  const desiredPuckOffset = Math.min(Math.round(map.getSize().y * .14), 90) + (paddingTop - paddingBottom) / 2;
   const center = map.unproject(projection.subtract([0, desiredPuckOffset]), zoom);
   map.setView(center, zoom, { animate: false });
 }
@@ -47,10 +47,10 @@ function fitVisible(includeLocation = true) {
     if (layer.getBounds().isValid()) bounds.extend(layer.getBounds());
   }
   if (includeLocation && marker) bounds.extend(marker.getLatLng());
-  if (!bounds.isValid() || map.getSize().y < top + bottom + 50) return;
+  if (!bounds.isValid() || map.getSize().y < paddingTop + paddingBottom + 50) return;
   map.fitBounds(bounds, {
-    paddingTopLeft: [20, 24 + top],
-    paddingBottomRight: [20, 24 + bottom],
+    paddingTopLeft: [20, 24 + paddingTop],
+    paddingBottomRight: [20, 24 + paddingBottom],
     maxZoom: 16.5,
     animate: false,
   });
@@ -112,9 +112,9 @@ window.RoadMapNavigation = {
   },
   setViewportPadding(padding) {
     const mapHeight = map.getSize().y;
-    top = Math.min(padding[0], mapHeight / 3);
-    bottom = Math.min(padding[1], mapHeight / 3);
-    document.documentElement.style.setProperty("--map-bottom", `${bottom}px`);
+    paddingTop = Math.min(padding[0], mapHeight / 3);
+    paddingBottom = Math.min(padding[1], mapHeight / 3);
+    document.documentElement.style.setProperty("--map-bottom", `${paddingBottom}px`);
     if (following && marker) positionCamera();
   },
   isFollowing() {
