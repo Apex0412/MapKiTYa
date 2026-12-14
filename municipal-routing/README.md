@@ -44,4 +44,4 @@ python backend/server.py
 
 ## Лицензия и внешние сервисы
 
-Код, документация и демонстрационные данные выпускаются под [MIT](../LICENSE). Яндекс MapKit, карты и сервисы маршрутизации используются на условиях их поставщиков. См. [условия Яндекс Карт](https://yandex.ru/legal/maps_api/ru/), [политику демонстрационного сервиса OSRM](https://github.com/Project-OSRM/osrm-backend/wiki/Api-usage-policy) и [правила атрибуции OpenStreetMap](https://www.openstreetmap.org/copyright).
+Код, документация и демонстрационные данные MapKiTYa выпускаются под [MIT](../LICENSE). Включённый Gradle Wrapper распространяется на условиях [Apache 2.0](app/gradle/wrapper/LICENSE). Яндекс MapKit, карты и сервисы маршрутизации используются на условиях их поставщиков. См. [условия Яндекс Карт](https://yandex.ru/legal/maps_api/ru/), [политику демонстрационного сервиса OSRM](https://github.com/Project-OSRM/osrm-backend/wiki/Api-usage-policy) и [правила атрибуции OpenStreetMap](https://www.openstreetmap.org/copyright).
