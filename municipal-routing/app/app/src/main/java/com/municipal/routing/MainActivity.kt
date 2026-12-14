@@ -25,6 +25,7 @@ import com.municipal.routing.worker.WorkerApiException
 import com.municipal.routing.worker.WorkerDrivingRouter
 import com.municipal.routing.worker.WorkerLocationControls
 import com.municipal.routing.worker.WorkerMap
+import com.municipal.routing.worker.WorkerProgressControls
 import com.municipal.routing.worker.WorkerRouteCache
 import com.municipal.routing.worker.WorkerSession
 import com.municipal.routing.worker.WorkerTask
@@ -45,6 +46,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityWorkerBinding
     private lateinit var locationControls: WorkerLocationControls
+    private lateinit var progressControls: WorkerProgressControls
     private val api by lazy { WorkerApi(this) }
     private var workMap: WorkerMap? = null
     private var initializedMap = false
@@ -73,6 +75,10 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityWorkerBinding.inflate(layoutInflater)
         setContentView(binding.root)
         locationControls = WorkerLocationControls(this, binding.workerLocation, binding.workerLocationNotice) { workMap }
+        progressControls = WorkerProgressControls(
+            this, binding.workerProgress, binding.workerProgressLabel, binding.workerProgressBar,
+            binding.workerProgressPermission, api, locationControls::requestPreciseForProgress,
+        )
         selectedTaskId = savedInstanceState?.getInt(SELECTED_TASK, -1)?.takeIf { it >= 0 }
 
         binding.workerAction.setOnClickListener { handlePrimaryAction() }
@@ -122,9 +128,11 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         locationControls.onResume()
+        progressControls.onResume()
     }
 
     override fun onPause() {
+        progressControls.onPause()
         locationControls.onPause()
         super.onPause()
     }
@@ -429,6 +437,7 @@ class MainActivity : AppCompatActivity() {
         val visibleFeatures = currentRoute.ifEmpty { selected?.features.orEmpty() }
         val visibleLeg = if (currentRoute.isNotEmpty()) selected?.routeLeg else null
         binding.workerFitMap.isVisible = workMap?.render(visibleFeatures, visibleLeg) == true
+        progressControls.setTask(selected.takeIf { authenticated })
     }
 
     private fun showTaskList() {

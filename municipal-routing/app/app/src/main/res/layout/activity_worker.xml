@@ -281,6 +281,45 @@
             android:textColorHint="@color/worker_sheet_secondary"
             android:textSize="17sp" />
 
+        <LinearLayout
+            android:id="@+id/workerProgress"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="9dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/workerProgressLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/worker_phase_ink"
+                android:textSize="14sp" />
+
+            <com.google.android.material.progressindicator.LinearProgressIndicator
+                android:id="@+id/workerProgressBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:importantForAccessibility="no"
+                android:max="100"
+                app:indicatorColor="@color/worker_phase_ink"
+                app:trackColor="@color/worker_phase_mint"
+                app:trackCornerRadius="3dp"
+                app:trackThickness="5dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/workerProgressPermission"
+                style="@style/Widget.MaterialComponents.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:text="@string/worker_progress_precise_permission"
+                android:textAllCaps="false"
+                android:textColor="@color/worker_phase_ink"
+                android:visibility="gone" />
+        </LinearLayout>
+
         <TextView
             android:id="@+id/workerError"
             android:layout_width="match_parent"

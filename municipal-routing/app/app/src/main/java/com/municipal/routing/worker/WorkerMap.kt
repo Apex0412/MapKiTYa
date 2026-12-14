@@ -52,7 +52,10 @@ internal class WorkerMap(
     private val ink = ContextCompat.getColor(context, R.color.worker_mint_ink)
     private val listener = MapLoadedListener { onMapLoaded() }
     private val cameraListener = CameraListener { _, _, reason, _ ->
-        if (reason == CameraUpdateReason.GESTURES) onMapGesture()
+        if (reason == CameraUpdateReason.GESTURES) {
+            allowAutomaticFit = false
+            onMapGesture()
+        }
     }
     private val userLocationListener = object : UserLocationObjectListener {
         override fun onObjectAdded(view: UserLocationView) = onLocationAvailable()
@@ -70,6 +73,7 @@ internal class WorkerMap(
     private var visibleFeatures: List<JsonObject> = emptyList()
     private var visibleLeg: String? = null
     private var points: List<Point> = emptyList()
+    private var allowAutomaticFit = true
 
     init {
         map.isNightModeEnabled = true
@@ -105,6 +109,7 @@ internal class WorkerMap(
 
     fun centerOnUserLocation(precise: Boolean): Boolean {
         val position = currentUserPosition() ?: return false
+        allowAutomaticFit = false
         val camera = map.cameraPosition
         val zoom = if (precise) maxOf(camera.zoom, 16f) else 13.5f
         map.move(CameraPosition(position, zoom, camera.azimuth, camera.tilt), Animation(Animation.Type.SMOOTH, 0.3f), null)
@@ -132,11 +137,16 @@ internal class WorkerMap(
         }
         points = positions
         if (leg != null && positions.isNotEmpty()) drawEndpoints(positions)
-        view.post { fit() }
+        view.post { if (allowAutomaticFit) fitGeometry() }
         return points.isNotEmpty()
     }
 
     fun fit() {
+        allowAutomaticFit = true
+        fitGeometry()
+    }
+
+    private fun fitGeometry() {
         if (points.isEmpty() || view.width <= 1 || view.height <= 1) return
         val south = points.minOf { it.latitude }
         val north = points.maxOf { it.latitude }

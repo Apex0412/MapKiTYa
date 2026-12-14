@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.View
 import android.widget.TextView
@@ -34,6 +35,8 @@ internal class WorkerLocationControls(
     private var mapVisible = false
     private var foreground = false
     private var centerOnResume = false
+    private var centerAfterPermission = false
+    private var lateCenterUntil = 0L
     private var centerJob: Job? = null
     private var noticeMessage: Int? = null
     private val preferences = activity.getPreferences(Context.MODE_PRIVATE)
@@ -41,10 +44,15 @@ internal class WorkerLocationControls(
     private val permissions = activity.registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (hasLocationPermission()) {
             showNotice(null)
-            if (foreground) moveToLocation() else centerOnResume = true
+            updateLocationLayer()
+            if (centerAfterPermission) {
+                centerOnResume = true
+                tryPendingCentering()
+            }
         } else {
             showNotice(R.string.worker_location_denied)
         }
+        centerAfterPermission = false
     }
 
     init {
@@ -59,10 +67,7 @@ internal class WorkerLocationControls(
         ) {
             showNotice(null)
         }
-        if (centerOnResume) {
-            centerOnResume = false
-            if (hasLocationPermission() && isLocationEnabled() && mapVisible) moveToLocation()
-        }
+        tryPendingCentering()
     }
 
     fun onPause() {
@@ -81,16 +86,35 @@ internal class WorkerLocationControls(
             notice.isVisible = noticeMessage != null
         }
         updateLocationLayer()
+        tryPendingCentering()
     }
 
     fun cancelCentering() {
         centerJob?.cancel()
         centerJob = null
+        lateCenterUntil = 0L
         if (noticeMessage == R.string.worker_location_searching) showNotice(null)
     }
 
     fun onLocationAvailable() {
-        if (noticeMessage == R.string.worker_location_not_found) showNotice(null)
+        if (noticeMessage != R.string.worker_location_not_found) return
+        // A late fix may satisfy the explicit request for a brief grace period.
+        if (lateCenterUntil >= SystemClock.elapsedRealtime()) {
+            map()?.centerOnUserLocation(hasPermission(Manifest.permission.ACCESS_FINE_LOCATION))
+        }
+        lateCenterUntil = 0L
+        showNotice(null)
+    }
+
+    fun requestPreciseForProgress() {
+        if (hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) return
+        centerAfterPermission = false
+        if (hasLocationPermission() && !preferences.getBoolean(REQUESTED_PRECISE_UPGRADE, false)) {
+            preferences.edit().putBoolean(REQUESTED_PRECISE_UPGRADE, true).apply()
+            askForPermission()
+        } else {
+            requestPermission()
+        }
     }
 
     private fun requestCentering() {
@@ -98,6 +122,11 @@ internal class WorkerLocationControls(
             moveToLocation()
             return
         }
+        centerAfterPermission = true
+        requestPermission()
+    }
+
+    private fun requestPermission() {
         if (activity.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION) ||
             activity.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
         ) {
@@ -138,13 +167,21 @@ internal class WorkerLocationControls(
         }
 
         showNotice(R.string.worker_location_searching)
+        lateCenterUntil = SystemClock.elapsedRealtime() + CENTER_TIMEOUT_MS + LATE_FIX_GRACE_MS
         centerJob = activity.lifecycleScope.launch {
             val located = withTimeoutOrNull(CENTER_TIMEOUT_MS) {
                 while (!workerMap.centerOnUserLocation(precise)) delay(350L)
                 true
             } == true
+            if (located) lateCenterUntil = 0L
             showNotice(if (located) null else R.string.worker_location_not_found)
         }
+    }
+
+    private fun tryPendingCentering() {
+        if (!centerOnResume || !foreground || !mapVisible) return
+        centerOnResume = false
+        if (hasLocationPermission() && isLocationEnabled()) moveToLocation()
     }
 
     private fun offerSettings(@StringRes message: Int, intent: Intent) {
@@ -155,7 +192,7 @@ internal class WorkerLocationControls(
             .setPositiveButton(R.string.worker_location_settings) { _, _ ->
                 try {
                     activity.startActivity(intent)
-                    centerOnResume = true
+                    centerOnResume = centerAfterPermission || message == R.string.worker_location_disabled
                 } catch (_: ActivityNotFoundException) {
                     showNotice(message)
                 }
@@ -184,6 +221,8 @@ internal class WorkerLocationControls(
 
     private companion object {
         const val REQUESTED_LOCATION_PERMISSION = "requested_worker_location_permission"
+        const val REQUESTED_PRECISE_UPGRADE = "requested_worker_precise_upgrade"
         const val CENTER_TIMEOUT_MS = 12_000L
+        const val LATE_FIX_GRACE_MS = 6_000L
     }
 }

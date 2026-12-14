@@ -23,6 +23,8 @@
     <string name="worker_location_disabled">Включите геолокацию в настройках Android.</string>
     <string name="worker_location_allow">Разрешить</string>
     <string name="worker_location_settings">Открыть настройки</string>
+    <string name="worker_progress_percent">Выполнено %1$d%%</string>
+    <string name="worker_progress_precise_permission">Разрешить точную геопозицию</string>
     <string name="worker_start">Начать работу</string>
     <string name="worker_route_loading">Строим маршрут…</string>
     <string name="worker_route_ready">Маршрут готов</string>
