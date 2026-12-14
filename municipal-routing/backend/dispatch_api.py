@@ -14,7 +14,6 @@ from datetime import datetime, timedelta, timezone
 from functools import wraps
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from threading import Lock
 
 from flask import Blueprint, Flask, current_app, jsonify, redirect, request, session, url_for
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
@@ -34,7 +33,6 @@ MAX_FEATURES = 256
 MAX_POSITIONS = 20_000
 MAX_BATCH = 64
 PLANNING_PATHS = {"zones", "roads", "grid", "assign", "routes", "export", "sessions"}
-ROUTE_BUILD_LOCKS = tuple(Lock() for _ in range(32))
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS executors (
@@ -75,7 +73,6 @@ FROM tasks JOIN executors ON executors.id = tasks.executor_id
 TASK_ROUTE_COLUMNS = {
     "round_trip": "INTEGER NOT NULL DEFAULT 0 CHECK (round_trip IN (0, 1))",
     "route_leg": "TEXT NOT NULL DEFAULT 'outbound' CHECK (route_leg IN ('outbound', 'return'))",
-    "route_geojson": "TEXT",
 }
 
 
@@ -491,7 +488,7 @@ def archive_executor(executor_id: int):
         if unfinished:
             connection.execute(
                 """UPDATE tasks SET executor_id = ?, status = 'assigned', updated_at = ?, started_at = NULL,
-                          completed_at = NULL, route_leg = 'outbound', route_geojson = NULL
+                          completed_at = NULL, route_leg = 'outbound'
                    WHERE executor_id = ? AND status != 'completed'""",
                 (replacement_id, timestamp, executor_id),
             )
@@ -708,56 +705,6 @@ def owned_task(connection: sqlite3.Connection, task_id: int):
         f"{TASK_QUERY} WHERE tasks.id = ? AND tasks.executor_id = ? AND executors.archived_at IS NULL",
         (task_id, session["executor_id"]),
     ).fetchone()
-
-
-def owned_route_task(connection: sqlite3.Connection, task_id: int, executor_id: int):
-    return connection.execute(
-        """SELECT tasks.status, tasks.features, tasks.round_trip, tasks.route_geojson
-           FROM tasks JOIN executors ON executors.id = tasks.executor_id
-           WHERE tasks.id = ? AND tasks.executor_id = ? AND executors.archived_at IS NULL""",
-        (task_id, executor_id),
-    ).fetchone()
-
-
-@worker_blueprint.post("/tasks/<int:task_id>/route")
-@require_worker
-def worker_task_route(task_id: int):
-    payload()
-    if not 0 < task_id < 2**63:
-        return fail("Task not found.", 404)
-    db_path = store().database
-    executor_id = session["executor_id"]
-    with ROUTE_BUILD_LOCKS[task_id % len(ROUTE_BUILD_LOCKS)]:
-        with database(db_path) as connection:
-            row = owned_route_task(connection, task_id, executor_id)
-        if row is None:
-            return fail("Task not found.", 404)
-        if row["status"] == "assigned":
-            return fail("Start the task before requesting its route.", 409)
-        if row["route_geojson"] is not None:
-            return jsonify(ok=True, route=json.loads(row["route_geojson"]))
-
-        from dispatch_worker_route import WorkerRouteError, build_worker_route
-
-        try:
-            route = build_worker_route(json.loads(row["features"]), bool(row["round_trip"]))
-            serialized = json.dumps(route, allow_nan=False, separators=(",", ":"))
-        except WorkerRouteError:
-            response, code = fail("The route service is temporarily unavailable. Try again shortly.", 503)
-            response.headers["Retry-After"] = "10"
-            return response, code
-        except ValueError as exc:
-            return fail(str(exc), 422)
-
-        with database(db_path, write=True) as connection:
-            saved = owned_route_task(connection, task_id, executor_id)
-            if saved is None:
-                return fail("Task not found.", 404)
-            if saved["route_geojson"] is None:
-                connection.execute("UPDATE tasks SET route_geojson = ? WHERE id = ?", (serialized, task_id))
-            else:
-                serialized = saved["route_geojson"]
-    return jsonify(ok=True, route=json.loads(serialized))
 
 
 @worker_blueprint.post("/tasks/<int:task_id>/leg")
