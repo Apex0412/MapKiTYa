@@ -49,7 +49,7 @@ object ApiClient {
         .build()
 
     private val retrofit: Retrofit = Retrofit.Builder()
-        .baseUrl(BuildConfig.BACKEND_URL)
+        .baseUrl(BuildConfig.BACKEND_URL.trimEnd('/') + "/")
         .addConverterFactory(GsonConverterFactory.create())
         .client(httpClient)
         .build()

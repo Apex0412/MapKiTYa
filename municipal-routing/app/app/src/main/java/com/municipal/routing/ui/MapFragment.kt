@@ -24,7 +24,9 @@ import com.yandex.mapkit.geometry.LinearRing
 import com.yandex.mapkit.geometry.Point
 import com.yandex.mapkit.geometry.Polygon
 import com.yandex.mapkit.geometry.Polyline
+import com.yandex.mapkit.map.CameraPosition
 import com.yandex.mapkit.map.MapObjectCollection
+import com.yandex.mapkit.map.PolygonMapObject
 import com.yandex.mapkit.map.PolylineMapObject
 import com.yandex.mapkit.mapview.MapView
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
+import kotlin.math.roundToInt
 
 /**
  * Fragment displaying the MapKit map and orchestrating API calls.
@@ -50,11 +53,14 @@ class MapFragment : Fragment(), LayersPanel.Listener {
 
     private val legendAdapter = LegendAdapter(::toggleLegendItem, ::showColorPicker)
     private val legendItems = mutableListOf<LegendItem>()
+    private val gridPolygons = mutableListOf<PolygonMapObject>()
+    private val routeLines = mutableMapOf<Int, List<PolylineMapObject>>()
 
     private var lastAssignments: List<Map<String, Any>>? = null
     private var lastColors: MutableMap<Int, String> = mutableMapOf()
     private var lastBase: List<Double>? = null
     private var geoVisible = true
+    private var gridOpacity = 0.8f
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,8 +96,8 @@ class MapFragment : Fragment(), LayersPanel.Listener {
 
     override fun onStart() {
         super.onStart()
-        mapView.onStart()
         MapKitFactory.getInstance().onStart()
+        mapView.onStart()
     }
 
     override fun onStop() {
@@ -102,6 +108,8 @@ class MapFragment : Fragment(), LayersPanel.Listener {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        gridPolygons.clear()
+        routeLines.clear()
         _binding = null
     }
 
@@ -226,9 +234,7 @@ class MapFragment : Fragment(), LayersPanel.Listener {
 
     private fun toggleGeo() {
         geoVisible = !geoVisible
-        for (obj in zoneCollection.children) {
-            obj.isVisible = geoVisible
-        }
+        zoneCollection.isVisible = geoVisible
         binding.toggleGeoButton.text = if (geoVisible) "Скрыть GEO" else "Показать GEO"
     }
 
@@ -245,6 +251,7 @@ class MapFragment : Fragment(), LayersPanel.Listener {
                 Point((it[1] as Number).toDouble(), (it[0] as Number).toDouble())
             }
         } ?: return
+        if (points.size < 3) return
         val polygon = Polygon(LinearRing(points), emptyList())
         zoneCollection.addPolygon(polygon).apply {
             strokeColor = Color.parseColor("#4DB6AC")
@@ -257,7 +264,7 @@ class MapFragment : Fragment(), LayersPanel.Listener {
             (latitudes.minOrNull()!! + latitudes.maxOrNull()!!) / 2,
             (longitudes.minOrNull()!! + longitudes.maxOrNull()!!) / 2
         )
-        mapView.map.move(cameraPosition.copy(target = target, zoom = 12.5f))
+        mapView.map.move(CameraPosition(target, 12.5f, cameraPosition.azimuth, cameraPosition.tilt))
     }
 
     private fun drawRoads(features: List<Map<String, Any>>) {
@@ -281,6 +288,7 @@ class MapFragment : Fragment(), LayersPanel.Listener {
 
     private fun drawGrid(cells: List<Map<String, Any>>) {
         gridCollection.clear()
+        gridPolygons.clear()
         cells.forEach { cell ->
             val geometry = cell["geometry"] as? Map<*, *> ?: return@forEach
             val coordinates = geometry["coordinates"] as? List<*>
@@ -291,18 +299,19 @@ class MapFragment : Fragment(), LayersPanel.Listener {
                 }
             } ?: emptyList()
             if (points.size >= 3) {
-                gridCollection.addPolygon(Polygon(LinearRing(points), emptyList())).apply {
-                    strokeColor = Color.parseColor("#FFFFFF")
-                    fillColor = Color.parseColor("#11FFFFFF")
+                val polygon = gridCollection.addPolygon(Polygon(LinearRing(points), emptyList())).apply {
                     strokeWidth = 1f
                 }
+                gridPolygons.add(polygon)
             }
         }
+        onOpacityChanged(gridOpacity)
     }
 
     private fun drawRoutes(routes: List<Map<String, Any>>) {
         routesCollection.clear()
         baseCollection.clear()
+        routeLines.clear()
         legendItems.clear()
         routes.forEach { route ->
             val tractorId = (route["tractorId"] as Number).toInt()
@@ -337,6 +346,7 @@ class MapFragment : Fragment(), LayersPanel.Listener {
                     }
                 }
             }
+            routeLines[tractorId] = polylineObjects
             legendItems.add(LegendItem(tractorId, color, distance, lineCount, visible = true))
         }
         legendAdapter.submitList(legendItems.toList())
@@ -348,12 +358,8 @@ class MapFragment : Fragment(), LayersPanel.Listener {
 
     private fun toggleLegendItem(item: LegendItem) {
         item.visible = !item.visible
-        routesCollection.children.filterIsInstance<PolylineMapObject>().forEach { mapObject ->
-            val userData = mapObject.userData as? Pair<*, *>
-            val name = userData?.first as? Int
-            if (name == item.id) {
-                mapObject.isVisible = item.visible
-            }
+        routeLines[item.id].orEmpty().forEach { mapObject ->
+            mapObject.isVisible = item.visible
         }
         legendAdapter.submitList(legendItems.toList())
     }
@@ -364,11 +370,10 @@ class MapFragment : Fragment(), LayersPanel.Listener {
             .setTitle("Выберите цвет для трактора ${item.id}")
             .setItems(colors) { _, which ->
                 item.color = colors[which]
-                routesCollection.children.filterIsInstance<PolylineMapObject>().forEach { poly ->
+                routeLines[item.id].orEmpty().forEach { poly ->
                     val userData = poly.userData as? Pair<*, *>
-                    val name = userData?.first as? Int
                     val type = userData?.second as? String
-                    if (name == item.id && type == "work") {
+                    if (type == "work") {
                         poly.strokeColor = Color.parseColor(item.color)
                     }
                 }
@@ -417,7 +422,13 @@ class MapFragment : Fragment(), LayersPanel.Listener {
     }
 
     override fun onOpacityChanged(alpha: Float) {
-        gridCollection.children.forEach { it.opacity = alpha }
+        gridOpacity = alpha
+        val strokeColor = Color.argb((255 * alpha).roundToInt(), 255, 255, 255)
+        val fillColor = Color.argb((17 * alpha).roundToInt(), 255, 255, 255)
+        gridPolygons.forEach {
+            it.strokeColor = strokeColor
+            it.fillColor = fillColor
+        }
     }
 
     companion object {

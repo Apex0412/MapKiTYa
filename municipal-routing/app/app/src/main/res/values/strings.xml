@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mapkit_key_required">Укажите YANDEX_MAPKIT_KEY в local.properties и пересоберите приложение.</string>
+</resources>

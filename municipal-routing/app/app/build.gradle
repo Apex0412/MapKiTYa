@@ -3,6 +3,17 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+def localProperties = new Properties()
+def localPropertiesFile = rootProject.file('local.properties')
+if (localPropertiesFile.isFile()) {
+    localPropertiesFile.withInputStream { localProperties.load(it) }
+}
+
+def mapKitKey = providers.gradleProperty('YANDEX_MAPKIT_KEY')
+    .orElse(localProperties.getProperty('YANDEX_MAPKIT_KEY', '')).get()
+def backendUrl = providers.gradleProperty('BACKEND_BASE_URL')
+    .orElse(localProperties.getProperty('BACKEND_BASE_URL', 'http://10.0.2.2:5000/')).get()
+
 android {
     namespace 'com.municipal.routing'
     compileSdk 34
@@ -12,11 +23,11 @@ android {
         minSdk 26
         targetSdk 34
         versionCode 1
-        versionName "1.0"
+        versionName "0.1.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField "String", "MAPKIT_KEY", "\"${project.findProperty('YANDEX_MAPKIT_KEY') ?: ""}\""
-        buildConfigField "String", "BACKEND_URL", "\"${project.findProperty('BACKEND_BASE_URL') ?: "http://10.0.2.2:5000"}\""
+        buildConfigField 'String', 'MAPKIT_KEY', groovy.json.JsonOutput.toJson(mapKitKey)
+        buildConfigField 'String', 'BACKEND_URL', groovy.json.JsonOutput.toJson(backendUrl)
     }
 
     buildTypes {
@@ -42,6 +53,7 @@ android {
     }
 
     buildFeatures {
+        buildConfig true
         viewBinding true
     }
 }
@@ -53,6 +65,7 @@ dependencies {
     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
     implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.6.1'
     implementation 'androidx.fragment:fragment-ktx:1.5.7'
+    implementation 'androidx.recyclerview:recyclerview:1.3.2'
 
     implementation 'com.squareup.retrofit2:retrofit:2.9.0'
     implementation 'com.squareup.retrofit2:converter-gson:2.9.0'
