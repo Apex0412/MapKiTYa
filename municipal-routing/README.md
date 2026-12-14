@@ -19,7 +19,7 @@ python backend/server.py
 
 The server listens on `127.0.0.1:5000` by default. Open the [API health check](http://127.0.0.1:5000/health), [sample zone](http://127.0.0.1:5000/zones), and [KML road lines](http://127.0.0.1:5000/roads). To configure the routing service, copy `.env.example` to `.env` and update the relevant settings.
 
-The server is intended for local use. It stores calculations in shared process memory and has no per-user access controls. To test from a phone, use the computer's LAN address in `FLASK_HOST` and the client settings. Use a trusted local network.
+The server is intended for local use. It stores calculations in shared process memory and has no per-user access controls. To test over a trusted local network, use the computer's LAN address in `FLASK_HOST` and the client settings.
 
 ## Android client
 
@@ -27,6 +27,8 @@ The server is intended for local use. It stores calculations in shared process m
 2. Set `YANDEX_MAPKIT_KEY` in the local `app/local.properties` file or as a Gradle property. Use a key from the Yandex MapKit developer dashboard. The build embeds the key in the Android app.
 3. Keep the default address `http://10.0.2.2:5000/` for the emulator. To use another address, set `BACKEND_BASE_URL` in the same place. Use HTTPS for `release` builds.
 4. Run the debug build from Android Studio. Load the data, create the grid, assign the zones, enter the base coordinates in latitude–longitude order, and build the routes.
+
+For a phone connected by USB, enable and authorize USB debugging, set the debug build's `BACKEND_BASE_URL` to `http://127.0.0.1:5000/`, and run `adb reverse tcp:5000 tcp:5000` with the server running. Use the same port in the app and in the reverse command if you change `FLASK_PORT`.
 
 ## Route planning and export
 
