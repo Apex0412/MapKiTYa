@@ -12,7 +12,7 @@ from shapely.errors import ShapelyError
 from shapely.geometry import LineString
 
 from config import CONFIG
-from utils import GEOD, haversine_length
+from utils import GEOD, haversine_length, logger
 
 
 MAX_WORK_LINES = 32
@@ -83,9 +83,28 @@ def draft_waypoints(lines: list[LineString]) -> tuple[list[str], list[int | None
     return points, legs
 
 
-def osrm_json(service: str, points: list[str], params: dict) -> dict:
+def await_osrm_slot() -> None:
     global next_osrm_request
 
+    with OSRM_REQUEST_LOCK:
+        delay = next_osrm_request - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        next_osrm_request = time.monotonic() + 1.05
+
+
+def temporary_connection_failure(error: requests.RequestException) -> bool:
+    if isinstance(error, requests.exceptions.SSLError):
+        detail = str(error).upper()
+        if "CERTIFICATE_VERIFY_FAILED" in detail or "CERTIFICATE VERIFY FAILED" in detail:
+            return False
+        return any(reason in detail for reason in (
+            "UNEXPECTED_EOF", "EOF OCCURRED", "CONNECTION RESET", "CONNECTION ABORTED",
+        ))
+    return isinstance(error, requests.exceptions.ConnectionError)
+
+
+def osrm_json(service: str, points: list[str], params: dict) -> dict:
     base_url = CONFIG.osrm_base_url.rstrip("/")
     if not base_url:
         raise EstimateUnavailable("OSRM is not configured.")
@@ -94,27 +113,41 @@ def osrm_json(service: str, points: list[str], params: dict) -> dict:
         "radiuses": ";".join(str(SNAP_RADIUS_M) for _ in points),
         "generate_hints": "false",
     }
-    with OSRM_REQUEST_LOCK:
-        delay = next_osrm_request - time.monotonic()
-        if delay > 0:
-            time.sleep(delay)
-        next_osrm_request = time.monotonic() + 1.05
     url = f"{base_url}/{service}/v1/driving/{';'.join(points)}"
+    for attempt in (1, 2):
+        await_osrm_slot()
+        try:
+            with requests.get(
+                url, params=parameters, headers={"User-Agent": OSRM_USER_AGENT},
+                timeout=(3, 8), stream=True, allow_redirects=False,
+            ) as response:
+                if 300 <= response.status_code < 400:
+                    logger.warning("OSRM %s rejected redirect HTTP %s", service, response.status_code)
+                    raise EstimateUnavailable("The configured OSRM URL redirects to a different endpoint.")
+                response.raise_for_status()
+                body = bytearray()
+                for chunk in response.iter_content(chunk_size=64 * 1024):
+                    if len(body) + len(chunk) > MAX_OSRM_BYTES:
+                        raise EstimateUnavailable("OSRM returned too much route data.")
+                    body.extend(chunk)
+            break
+        except requests.HTTPError as exc:
+            status = exc.response.status_code if exc.response is not None else "unknown"
+            logger.warning("OSRM %s failed with HTTP %s", service, status)
+            raise EstimateUnavailable("OSRM could not connect the requested locations.") from exc
+        except requests.RequestException as exc:
+            logger.warning("OSRM %s transport failure on attempt %s (%s)", service, attempt, type(exc).__name__)
+            if attempt == 2 or not temporary_connection_failure(exc):
+                raise EstimateUnavailable("OSRM is temporarily unavailable.") from exc
     try:
-        with requests.get(
-            url, params=parameters, headers={"User-Agent": OSRM_USER_AGENT},
-            timeout=(3, 8), stream=True,
-        ) as response:
-            response.raise_for_status()
-            body = bytearray()
-            for chunk in response.iter_content(chunk_size=64 * 1024):
-                if len(body) + len(chunk) > MAX_OSRM_BYTES:
-                    raise EstimateUnavailable("OSRM returned too much route data.")
-                body.extend(chunk)
         result = json.loads(body)
-    except (requests.RequestException, ValueError) as exc:
-        raise EstimateUnavailable("OSRM is temporarily unavailable.") from exc
+    except ValueError as exc:
+        logger.warning("OSRM %s returned invalid JSON", service)
+        raise EstimateUnavailable("OSRM returned an invalid response.") from exc
     if not isinstance(result, dict) or result.get("code") != "Ok":
+        code = result.get("code") if isinstance(result, dict) else None
+        known_code = code if code in ("NoRoute", "NoSegment", "NoTable") else "unknown"
+        logger.warning("OSRM %s did not return a route (%s)", service, known_code)
         raise EstimateUnavailable("OSRM could not connect the requested locations.")
     return result
 

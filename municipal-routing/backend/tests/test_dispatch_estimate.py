@@ -1,8 +1,9 @@
 import os
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import requests
 from flask import Flask
 from shapely.geometry import LineString
 
@@ -91,6 +92,63 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(result["work_basis"], "working_speed")
         self.assertEqual(result["transfer_seconds"], 0)
         provider.assert_called_once()
+
+
+class OsrmTransportTests(unittest.TestCase):
+    def request_route(self):
+        return estimate.osrm_json("route", ["37.4,55.0", "37.5,55.1"], {})
+
+    def response_context(self, response):
+        context = Mock()
+        context.__enter__ = Mock(return_value=response)
+        context.__exit__ = Mock(return_value=False)
+        return context
+
+    def test_tls_eof_retries_once_through_same_paced_https_endpoint(self):
+        valid = Mock(status_code=200)
+        valid.iter_content.return_value = [b'{"code":"Ok"}']
+        eof = requests.exceptions.SSLError("UNEXPECTED_EOF_WHILE_READING")
+        with patch.object(estimate, "await_osrm_slot") as pace, patch.object(
+            estimate.requests, "get", side_effect=[eof, self.response_context(valid)]
+        ) as send:
+            self.assertEqual(self.request_route(), {"code": "Ok"})
+        self.assertEqual(pace.call_count, 2)
+        self.assertEqual(send.call_count, 2)
+        first, second = send.call_args_list
+        self.assertEqual(first.args, second.args)
+        self.assertFalse(second.kwargs["allow_redirects"])
+        self.assertTrue(second.kwargs.get("verify", True))
+
+    def test_all_connection_errors_stop_after_two_attempts(self):
+        with patch.object(estimate, "await_osrm_slot") as pace, patch.object(
+            estimate.requests, "get", side_effect=requests.exceptions.ConnectionError("Connection reset")
+        ) as send:
+            with self.assertRaises(estimate.EstimateUnavailable):
+                self.request_route()
+        self.assertEqual(pace.call_count, 2)
+        self.assertEqual(send.call_count, 2)
+
+    def test_certificate_failure_and_redirect_are_not_retried(self):
+        expired = requests.exceptions.SSLError("CERTIFICATE_VERIFY_FAILED: certificate has expired")
+        redirected = self.response_context(Mock(status_code=302))
+        with patch.object(estimate, "await_osrm_slot"):
+            for failure in (expired, redirected):
+                with self.subTest(failure=failure), patch.object(estimate.requests, "get", side_effect=[failure]) as send:
+                    with self.assertRaises(estimate.EstimateUnavailable):
+                        self.request_route()
+                    send.assert_called_once()
+
+    def test_invalid_payload_no_route_and_http_error_are_not_retried(self):
+        valid_http = Mock(status_code=200)
+        invalid_http = Mock(status_code=400)
+        invalid_http.raise_for_status.side_effect = requests.HTTPError(response=invalid_http)
+        with patch.object(estimate, "await_osrm_slot"):
+            for response, body in ((valid_http, b"invalid"), (valid_http, b'{"code":"NoRoute"}'), (invalid_http, b"")):
+                response.iter_content.return_value = [body]
+                with patch.object(estimate.requests, "get", return_value=self.response_context(response)) as send:
+                    with self.assertRaises(estimate.EstimateUnavailable):
+                        self.request_route()
+                    send.assert_called_once()
 
 
 class EstimateApiTests(unittest.TestCase):
