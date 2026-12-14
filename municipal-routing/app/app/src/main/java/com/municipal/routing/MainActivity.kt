@@ -350,7 +350,10 @@ class MainActivity : AppCompatActivity() {
         selected.status == "in_progress" && hasWorkerLines(selected.features)
 
     private fun routeSource(selected: WorkerTask?): RouteSource? =
-        selected?.takeIf(::needsRoute)?.let { RouteSource(it.id, executorName.orEmpty(), it.features) }
+        selected?.takeIf(::needsRoute)?.let {
+            val worker = it.executorId?.let { id -> "id:$id" } ?: "name:${executorName.orEmpty()}"
+            RouteSource(it.id, worker, it.features)
+        }
 
     private fun isOutboundRoundTrip(selected: WorkerTask): Boolean =
         selected.roundTrip && selected.routeLeg != "return" && needsRoute(selected)
@@ -420,11 +423,10 @@ class MainActivity : AppCompatActivity() {
         binding.workerError.text = displayedError
         binding.workerRouteRetry.isVisible = routeFailed
         binding.workerRouteRetry.isEnabled = !busy
-        binding.workerAction.isEnabled = !busy && !loading
+        binding.workerAction.isEnabled = !busy
         binding.workerAction.isVisible = selected?.status != "completed" || busy
         binding.workerAction.setText(
             when {
-                loading -> R.string.worker_route_loading
                 busy -> R.string.worker_processing
                 !authenticated -> R.string.worker_sign_in
                 selected?.status == "assigned" -> R.string.worker_start

@@ -40,6 +40,7 @@ data class WorkerTask(
     @SerializedName("route_leg") private val serverRouteLeg: String? = null,
     @SerializedName("progress_percent") val progressPercent: Int = 0,
     @SerializedName("progress") private val serverProgress: Map<String, List<List<Int>>>? = null,
+    @SerializedName("executor_id") val executorId: Long? = null,
 ) {
     val routeLeg: String
         get() = serverRouteLeg ?: "outbound"

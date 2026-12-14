@@ -116,7 +116,7 @@ private fun JsonElement?.numberOrNull(): Double? =
     this?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asDouble
 
 private fun validTransfer(points: List<WorkerRoutePoint>): Boolean =
-    points.size >= 2 && points.all { it.isValid() }
+    points.size >= 2 && points.all { it.isValid() } && points.any { it != points.first() }
 
 internal suspend fun buildWorkerRoute(
     work: List<List<WorkerRoutePoint>>,
