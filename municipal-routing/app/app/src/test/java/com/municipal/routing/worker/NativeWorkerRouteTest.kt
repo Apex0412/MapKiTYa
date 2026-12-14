@@ -1,6 +1,8 @@
 package com.municipal.routing.worker
 
-import com.google.gson.JsonParser
+import com.google.gson.Gson
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -62,25 +64,28 @@ class NativeWorkerRouteTest {
 
     @Test
     fun readsLineAndMultiLineInStoredOrderWithoutReorienting() {
-        val features = JsonParser.parseString("""[
+        val features = Gson().fromJson("""[
             {"geometry":{"type":"MultiLineString","coordinates":[[[1.2,55],[1.1,55]],[[1.3,55],[1.4,55]]]}},
             {"geometry":{"type":"LineString","coordinates":[[1.7,55],[1.6,55]]}},
             {"geometry":{"type":"Point","coordinates":[1.9,55]}}
-        ]""").asJsonArray.map { it.asJsonObject }
+        ]""", JsonArray::class.java).map { it.asJsonObject }
 
         assertTrue(hasWorkerLines(features))
         assertEquals(
             listOf(listOf(point(1.2), point(1.1)), listOf(point(1.3), point(1.4)), listOf(point(1.7), point(1.6))),
             workerLines(features),
         )
-        val invalid = JsonParser.parseString("""{"geometry":{"type":"LineString","coordinates":[[1,200],[1,55]]}}""").asJsonObject
+        val invalid = Gson().fromJson(
+            """{"geometry":{"type":"LineString","coordinates":[[1,200],[1,55]]}}""",
+            JsonObject::class.java,
+        )
         assertNull(workerLines(features + invalid))
     }
 
     private fun point(longitude: Double) = WorkerRoutePoint(longitude, 55.0)
 
-    private fun kind(feature: com.google.gson.JsonObject) = feature.getAsJsonObject("properties").get("kind").asString
+    private fun kind(feature: JsonObject) = feature.getAsJsonObject("properties").get("kind").asString
 
-    private fun coordinates(feature: com.google.gson.JsonObject) =
+    private fun coordinates(feature: JsonObject) =
         feature.getAsJsonObject("geometry").getAsJsonArray("coordinates").toList()
 }
