@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="worker_brand">MapKiTYa</string>
+    <string name="worker_brand">RoadMap</string>
     <string name="worker_role">Кабинет исполнителя</string>
     <string name="worker_jobs">Задания</string>
     <string name="worker_jobs_count">Задания · %1$d</string>
