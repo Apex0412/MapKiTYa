@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from functools import wraps
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from threading import Lock
 
 from flask import Blueprint, Flask, current_app, jsonify, redirect, request, session, url_for
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
@@ -33,6 +34,7 @@ MAX_FEATURES = 256
 MAX_POSITIONS = 20_000
 MAX_BATCH = 64
 PLANNING_PATHS = {"zones", "roads", "grid", "assign", "routes", "export", "sessions"}
+ROUTE_BUILD_LOCKS = tuple(Lock() for _ in range(32))
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS executors (
@@ -63,9 +65,18 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 """
 
 TASK_QUERY = """
-SELECT tasks.*, executors.name AS executor_name
+SELECT tasks.id, tasks.executor_id, executors.name AS executor_name,
+       tasks.title, tasks.instructions, tasks.features, tasks.status,
+       tasks.created_at, tasks.updated_at, tasks.started_at, tasks.completed_at,
+       tasks.round_trip, tasks.route_leg
 FROM tasks JOIN executors ON executors.id = tasks.executor_id
 """
+
+TASK_ROUTE_COLUMNS = {
+    "round_trip": "INTEGER NOT NULL DEFAULT 0 CHECK (round_trip IN (0, 1))",
+    "route_leg": "TEXT NOT NULL DEFAULT 'outbound' CHECK (route_leg IN ('outbound', 'return'))",
+    "route_geojson": "TEXT",
+}
 
 
 @dataclass(frozen=True)
@@ -131,7 +142,11 @@ def register_dispatch_api(app: Flask, register_roads=None, plan_assignments=None
     with database(database_path) as connection:
         connection.executescript(SCHEMA)
 
-    with database(database_path, write=True):
+    with database(database_path, write=True) as connection:
+        task_columns = {column["name"] for column in connection.execute("PRAGMA table_info(tasks)")}
+        for name, definition in TASK_ROUTE_COLUMNS.items():
+            if name not in task_columns:
+                connection.execute(f"ALTER TABLE tasks ADD COLUMN {name} {definition}")
         secret = bytes.fromhex(private_value(state_directory / "session-secret", lambda: secrets.token_hex(32)))
         password = os.getenv("MAPKITYA_DISPATCH_PASSWORD")
         if not password:
@@ -476,6 +491,7 @@ def serialized_features(features) -> str:
 def task_data(row: sqlite3.Row) -> dict:
     task = dict(row)
     task["features"] = json.loads(task["features"])
+    task["round_trip"] = bool(task["round_trip"])
     return task
 
 
@@ -541,16 +557,21 @@ class TaskDraft:
     title: str
     instructions: str
     features_json: str
+    round_trip: bool
 
 
 def task_draft(value) -> TaskDraft:
     if not isinstance(value, dict):
         raise InvalidInput("Each task must be an object.")
+    round_trip = value.get("round_trip", False)
+    if not isinstance(round_trip, bool):
+        raise InvalidInput("Round trip must be true or false.")
     return TaskDraft(
         executor_id=check_executor_id(value.get("executor_id")),
         title=field_text(value.get("title"), "Title", 160),
         instructions=field_text(value.get("instructions", ""), "Instructions", 4000, required=False),
         features_json=serialized_features(value.get("features", [])),
+        round_trip=round_trip,
     )
 
 
@@ -563,9 +584,11 @@ def insert_tasks(drafts: list[TaskDraft]) -> list[dict] | None:
         timestamp = now_utc()
         for draft in drafts:
             insert = connection.execute(
-                """INSERT INTO tasks (executor_id, title, instructions, features, status, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, 'assigned', ?, ?)""",
-                (draft.executor_id, draft.title, draft.instructions, draft.features_json, timestamp, timestamp),
+                """INSERT INTO tasks (executor_id, title, instructions, features, status,
+                                      created_at, updated_at, round_trip)
+                   VALUES (?, ?, ?, ?, 'assigned', ?, ?, ?)""",
+                (draft.executor_id, draft.title, draft.instructions, draft.features_json,
+                 timestamp, timestamp, draft.round_trip),
             )
             rows.append(connection.execute(f"{TASK_QUERY} WHERE tasks.id = ?", (insert.lastrowid,)).fetchone())
     return [task_data(row) for row in rows]
@@ -602,6 +625,80 @@ def list_worker_tasks():
     return jsonify(ok=True, tasks=[task_data(row) for row in rows])
 
 
+def owned_task(connection: sqlite3.Connection, task_id: int):
+    return connection.execute(
+        f"{TASK_QUERY} WHERE tasks.id = ? AND tasks.executor_id = ?", (task_id, session["executor_id"])
+    ).fetchone()
+
+
+@worker_blueprint.post("/tasks/<int:task_id>/route")
+@require_worker
+def worker_task_route(task_id: int):
+    payload()
+    if not 0 < task_id < 2**63:
+        return fail("Task not found.", 404)
+    db_path = store().database
+    executor_id = session["executor_id"]
+    with ROUTE_BUILD_LOCKS[task_id % len(ROUTE_BUILD_LOCKS)]:
+        with database(db_path) as connection:
+            row = connection.execute(
+                "SELECT status, features, round_trip, route_geojson FROM tasks WHERE id = ? AND executor_id = ?",
+                (task_id, executor_id),
+            ).fetchone()
+        if row is None:
+            return fail("Task not found.", 404)
+        if row["status"] == "assigned":
+            return fail("Start the task before requesting its route.", 409)
+        if row["route_geojson"] is not None:
+            return jsonify(ok=True, route=json.loads(row["route_geojson"]))
+
+        from dispatch_worker_route import WorkerRouteError, build_worker_route
+
+        try:
+            route = build_worker_route(json.loads(row["features"]), bool(row["round_trip"]))
+            serialized = json.dumps(route, allow_nan=False, separators=(",", ":"))
+        except WorkerRouteError:
+            response, code = fail("The route service is temporarily unavailable. Try again shortly.", 503)
+            response.headers["Retry-After"] = "10"
+            return response, code
+        except ValueError as exc:
+            return fail(str(exc), 422)
+
+        with database(db_path, write=True) as connection:
+            connection.execute(
+                "UPDATE tasks SET route_geojson = ? WHERE id = ? AND executor_id = ? AND route_geojson IS NULL",
+                (serialized, task_id, executor_id),
+            )
+            saved = connection.execute(
+                "SELECT route_geojson FROM tasks WHERE id = ? AND executor_id = ?", (task_id, executor_id)
+            ).fetchone()
+        if saved is None:
+            return fail("Task not found.", 404)
+    return jsonify(ok=True, route=json.loads(saved["route_geojson"]))
+
+
+@worker_blueprint.post("/tasks/<int:task_id>/leg")
+@require_worker
+def update_task_leg(task_id: int):
+    if payload().get("leg") != "return":
+        return fail("Choose the return leg.")
+    if not 0 < task_id < 2**63:
+        return fail("Task not found.", 404)
+    with database(store().database, write=True) as connection:
+        row = owned_task(connection, task_id)
+        if row is None:
+            return fail("Task not found.", 404)
+        if row["status"] != "in_progress" or not row["round_trip"]:
+            return fail("Only an active round-trip task can start the return leg.", 409)
+        if row["route_leg"] == "return":
+            return jsonify(ok=True, task=task_data(row))
+        connection.execute(
+            "UPDATE tasks SET route_leg = 'return', updated_at = ? WHERE id = ?", (now_utc(), task_id)
+        )
+        row = owned_task(connection, task_id)
+    return jsonify(ok=True, task=task_data(row))
+
+
 @worker_blueprint.post("/tasks/<int:task_id>/status")
 @require_worker
 def update_task_status(task_id: int):
@@ -611,9 +708,7 @@ def update_task_status(task_id: int):
     if not 0 < task_id < 2**63:
         return fail("Task not found.", 404)
     with database(store().database, write=True) as connection:
-        row = connection.execute(
-            f"{TASK_QUERY} WHERE tasks.id = ? AND tasks.executor_id = ?", (task_id, session["executor_id"])
-        ).fetchone()
+        row = owned_task(connection, task_id)
         if row is None:
             return fail("Task not found.", 404)
         if row["status"] == status:
@@ -621,6 +716,8 @@ def update_task_status(task_id: int):
         required_status = "assigned" if status == "in_progress" else "in_progress"
         if row["status"] != required_status:
             return fail("This task cannot move to the requested status.", 409)
+        if status == "completed" and row["round_trip"] and row["route_leg"] != "return":
+            return fail("Start the return leg before completing this round-trip task.", 409)
         timestamp = now_utc()
         started_at = timestamp if status == "in_progress" else row["started_at"]
         completed_at = timestamp if status == "completed" else None
@@ -628,5 +725,5 @@ def update_task_status(task_id: int):
             "UPDATE tasks SET status = ?, updated_at = ?, started_at = ?, completed_at = ? WHERE id = ?",
             (status, timestamp, started_at, completed_at, task_id),
         )
-        row = connection.execute(f"{TASK_QUERY} WHERE tasks.id = ?", (task_id,)).fetchone()
+        row = owned_task(connection, task_id)
     return jsonify(ok=True, task=task_data(row))
