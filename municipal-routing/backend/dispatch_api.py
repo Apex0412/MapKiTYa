@@ -33,6 +33,8 @@ MAX_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_FEATURES = 256
 MAX_POSITIONS = 20_000
 MAX_BATCH = 64
+MAX_PROGRESS_RANGES = 128
+COVERAGE_SCALE = 10_000
 PLANNING_PATHS = {"zones", "roads", "grid", "assign", "routes", "export", "sessions"}
 
 SCHEMA = """
@@ -67,13 +69,15 @@ TASK_QUERY = """
 SELECT tasks.id, tasks.executor_id, executors.name AS executor_name,
        tasks.title, tasks.instructions, tasks.features, tasks.status,
        tasks.created_at, tasks.updated_at, tasks.started_at, tasks.completed_at,
-       tasks.round_trip, tasks.route_leg
+       tasks.round_trip, tasks.route_leg, tasks.progress_outbound, tasks.progress_return
 FROM tasks JOIN executors ON executors.id = tasks.executor_id
 """
 
 TASK_ROUTE_COLUMNS = {
     "round_trip": "INTEGER NOT NULL DEFAULT 0 CHECK (round_trip IN (0, 1))",
     "route_leg": "TEXT NOT NULL DEFAULT 'outbound' CHECK (route_leg IN ('outbound', 'return'))",
+    "progress_outbound": "TEXT NOT NULL DEFAULT '[]'",
+    "progress_return": "TEXT NOT NULL DEFAULT '[]'",
 }
 
 
@@ -489,7 +493,7 @@ def archive_executor(executor_id: int):
         if unfinished:
             connection.execute(
                 """UPDATE tasks SET executor_id = ?, status = 'assigned', updated_at = ?, started_at = NULL,
-                          completed_at = NULL, route_leg = 'outbound'
+                          completed_at = NULL, route_leg = 'outbound', progress_outbound = '[]', progress_return = '[]'
                    WHERE executor_id = ? AND status != 'completed'""",
                 (replacement_id, timestamp, executor_id),
             )
@@ -567,6 +571,15 @@ def task_data(row: sqlite3.Row) -> dict:
     task = dict(row)
     task["features"] = json.loads(task["features"])
     task["round_trip"] = bool(task["round_trip"])
+    outbound = json.loads(task.pop("progress_outbound"))
+    returning = json.loads(task.pop("progress_return"))
+    covered = sum(end - start for start, end in outbound)
+    total = COVERAGE_SCALE
+    if task["round_trip"]:
+        covered += sum(end - start for start, end in returning)
+        total *= 2
+    task["progress"] = {"outbound": outbound, "return": returning}
+    task["progress_percent"] = covered * 100 // total
     return task
 
 
@@ -723,6 +736,75 @@ def owned_task(connection: sqlite3.Connection, task_id: int):
         f"{TASK_QUERY} WHERE tasks.id = ? AND tasks.executor_id = ? AND executors.archived_at IS NULL",
         (task_id, session["executor_id"]),
     ).fetchone()
+
+
+def coverage_ranges(value) -> list[list[int]]:
+    if not isinstance(value, list) or len(value) > MAX_PROGRESS_RANGES:
+        raise InvalidInput(f"Send up to {MAX_PROGRESS_RANGES} coverage ranges.")
+    for pair in value:
+        if (
+            not isinstance(pair, list)
+            or len(pair) != 2
+            or any(type(position) is not int for position in pair)
+            or not 0 <= pair[0] < pair[1] <= COVERAGE_SCALE
+        ):
+            raise InvalidInput("Coverage ranges need increasing integer offsets from 0 to 10000.")
+    return value
+
+
+def merge_coverage(stored: list[list[int]], received: list[list[int]]) -> list[list[int]]:
+    """Take the union of half-open ranges in the original work geometry's order."""
+    merged: list[list[int]] = []
+    for start, end in sorted(stored + received):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return merged
+
+
+def has_work_geometry(features: list[dict]) -> bool:
+    for feature in features:
+        properties = feature.get("properties") or {}
+        if properties.get("kind") == "transfer" or properties.get("type") == "transfer":
+            continue
+        if feature["geometry"]["type"] in ("LineString", "MultiLineString", "Polygon", "MultiPolygon"):
+            return True
+    return False
+
+
+@worker_blueprint.post("/tasks/<int:task_id>/progress")
+@require_worker
+def update_task_progress(task_id: int):
+    if not 0 < task_id < 2**63:
+        return fail("Task not found.", 404)
+    data = payload()
+    leg = data.get("leg")
+    if leg not in ("outbound", "return"):
+        return fail("Choose a valid task leg.")
+    ranges = coverage_ranges(data.get("ranges"))
+    column = "progress_outbound" if leg == "outbound" else "progress_return"
+
+    with database(store().database, write=True) as connection:
+        row = owned_task(connection, task_id)
+        if row is None:
+            return fail("Task not found.", 404)
+        if row["status"] == "assigned":
+            return fail("Start the task before reporting progress.", 409)
+        if leg == "return" and (not row["round_trip"] or row["route_leg"] != "return"):
+            return fail("Start the return leg before reporting its progress.", 409)
+        if not has_work_geometry(json.loads(row["features"])):
+            return fail("This task has no work geometry to measure.", 422)
+
+        stored = json.loads(row[column])
+        merged = merge_coverage(stored, ranges)
+        if merged != stored:
+            connection.execute(
+                f"UPDATE tasks SET {column} = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(merged, separators=(",", ":")), now_utc(), task_id),
+            )
+            row = owned_task(connection, task_id)
+    return jsonify(ok=True, task=task_data(row))
 
 
 @worker_blueprint.post("/tasks/<int:task_id>/leg")
