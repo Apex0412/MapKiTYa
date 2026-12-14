@@ -67,7 +67,7 @@ class NativeWorkerRouteTest {
     fun partialFailureKeepsRawAssignmentWithoutMakingItLookRouted() = runBlocking {
         val work = listOf(listOf(point(1.0), point(1.001)), listOf(point(1.0015), point(1.002)))
         val route = buildWorkerRoute(work, connect = { _, _ -> throw IOException("No connecting road") }, match = {
-            if (it == work[0]) it else it.asReversed()
+            if (it == work[0]) it else listOf(it.first(), WorkerRoutePoint(1.002, 55.003), it.last())
         })
         assertEquals(1, route.unmatchedWork)
         assertEquals(1, route.missingTransfers)
@@ -75,6 +75,39 @@ class NativeWorkerRouteTest {
         assertEquals(listOf("work", "work_unmatched"), route.features(returning = false).map(::kind))
         assertEquals(work, route.sections.map { it.points })
         assertFalse(route.matches(work))
+    }
+
+    @Test
+    fun triesReversedDirectionWithoutChangingTheAssignedLineOrItsOrder() = runBlocking {
+        val first = listOf(point(1.0), point(1.0005), point(1.001))
+        val second = listOf(point(1.0015), point(1.002))
+        val work = listOf(first, second)
+        val attempted = mutableListOf<List<WorkerRoutePoint>>()
+        val transfers = mutableListOf<Pair<WorkerRoutePoint, WorkerRoutePoint>>()
+        val reversePath = first.asReversed().map { it.copy(latitude = it.latitude + 0.00001) }
+        val route = buildWorkerRoute(work, connect = { from, to ->
+            transfers.add(from to to)
+            listOf(from, to)
+        }, match = { direction ->
+            attempted.add(direction)
+            when (direction) {
+                first -> emptyList()
+                first.asReversed() -> reversePath
+                else -> direction
+            }
+        })
+
+        assertEquals(listOf(first, first.asReversed(), second), attempted)
+        assertEquals(listOf(reversePath.last() to second.first()), transfers)
+        assertEquals(work, route.sections.filterNot { it.transfer }.map { it.assigned })
+        assertEquals(reversePath.first(), route.start(returning = false))
+        assertEquals(second.last(), route.start(returning = true))
+        assertTrue(route.isComplete)
+        assertTrue(route.matches(work))
+        assertTrue(route.features(returning = false).first().getAsJsonObject("properties").get("work_reversed").asBoolean)
+        val restored = Gson().fromJson(Gson().toJson(route), NativeWorkerRoute::class.java)
+        assertTrue(restored.matches(work))
+        assertEquals(route.features(returning = true), restored.features(returning = true))
     }
 
     @Test

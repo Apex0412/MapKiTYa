@@ -1,10 +1,12 @@
 package com.municipal.routing.worker
 
 import android.content.Context
+import android.util.Log
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import com.municipal.routing.BuildConfig
 import com.yandex.mapkit.RequestPoint
 import com.yandex.mapkit.RequestPointType
 import com.yandex.mapkit.directions.DirectionsFactory
@@ -38,6 +40,7 @@ internal data class WorkerRouteSection(
     val transfer: Boolean,
     val assigned: List<WorkerRoutePoint>? = null,
     val matched: Boolean = true,
+    val reversedWork: Boolean = false,
 )
 
 /** Canonical outbound route. The return view never makes a routing request. */
@@ -77,6 +80,7 @@ internal data class NativeWorkerRoute(
                         section.matched -> "work"
                         else -> "work_unmatched"
                     })
+                    if (section.reversedWork) addProperty("work_reversed", true)
                 })
             }
         }
@@ -90,7 +94,8 @@ internal data class NativeWorkerRoute(
             val transfer = sections.getOrNull(offset)?.takeIf { it.transfer }
             if (transfer != null) offset++
             val section = sections.getOrNull(offset++) ?: return false
-            if (section.transfer || section.assigned != line || !followsWork(line, section.points)) return false
+            val expected = if (section.reversedWork) line.asReversed() else line
+            if (section.transfer || section.assigned != line || !followsWork(expected, section.points)) return false
             val start = section.points.first()
             if (previousEnd != null && needsTransfer(previousEnd, start)) {
                 if (transfer == null || !connected(transfer.points, previousEnd, start)) return false
@@ -236,19 +241,29 @@ private class MeasuredLine(val points: List<PlanePoint>) {
     }
 }
 
-internal fun followsWork(work: List<WorkerRoutePoint>, routed: List<WorkerRoutePoint>): Boolean {
+private enum class WorkFit(val detail: String) {
+    MATCHED("matched"), GEOMETRY("no_usable_geometry"), ENDPOINTS("endpoints"), LENGTH("length"), CORRIDOR("corridor_or_order"),
+}
+
+internal fun followsWork(work: List<WorkerRoutePoint>, routed: List<WorkerRoutePoint>): Boolean =
+    workFit(work, routed) == WorkFit.MATCHED
+
+private fun workFit(work: List<WorkerRoutePoint>, routed: List<WorkerRoutePoint>): WorkFit {
     if (work.size > MAX_VALIDATION_VERTICES || routed.size > MAX_VALIDATION_VERTICES ||
         !validLine(work) || !validLine(routed)
-    ) return false
+    ) return WorkFit.GEOMETRY
     val plane = LocalPlane(work.first())
     val assigned = MeasuredLine(work.map(plane::at))
     val driven = MeasuredLine(routed.map(plane::at))
     val lengthTolerance = (assigned.length * 0.2).coerceIn(10.0, 30.0)
     val endpointTolerance = (assigned.length * 0.25).coerceIn(5.0, WORK_ENDPOINT_METERS)
-    return abs(assigned.length - driven.length) <= lengthTolerance &&
-        assigned.points.first().distanceTo(driven.points.first()) <= endpointTolerance &&
-        assigned.points.last().distanceTo(driven.points.last()) <= endpointTolerance &&
-        driven.sampleNear(assigned) && assigned.sampleNear(driven)
+    return when {
+        assigned.points.first().distanceTo(driven.points.first()) > endpointTolerance ||
+            assigned.points.last().distanceTo(driven.points.last()) > endpointTolerance -> WorkFit.ENDPOINTS
+        abs(assigned.length - driven.length) > lengthTolerance -> WorkFit.LENGTH
+        !driven.sampleNear(assigned) || !assigned.sampleNear(driven) -> WorkFit.CORRIDOR
+        else -> WorkFit.MATCHED
+    }
 }
 
 internal fun workWaypoints(line: List<WorkerRoutePoint>): List<WorkerRoutePoint> {
@@ -289,38 +304,64 @@ internal suspend fun buildWorkerRoute(
 ): NativeWorkerRoute {
     val started = System.nanoTime()
     var requests = 0
-    suspend fun request(load: suspend () -> List<WorkerRoutePoint>): List<WorkerRoutePoint>? {
-        if (requests >= MAX_ASSIGNMENT_REQUESTS || System.nanoTime() - started >= ASSIGNMENT_BUDGET_NS) return null
+    suspend fun request(load: suspend () -> List<WorkerRoutePoint>): RouteAttempt {
+        if (requests >= MAX_ASSIGNMENT_REQUESTS || System.nanoTime() - started >= ASSIGNMENT_BUDGET_NS) {
+            return RouteAttempt(null, "request_budget")
+        }
         requests++
         return try {
-            load()
-        } catch (_: IOException) {
-            null
+            RouteAttempt(load(), "geometry_received")
+        } catch (failure: IOException) {
+            RouteAttempt(null, (failure as? DrivingRequestFailure)?.category ?: "request_failed")
         }
+    }
+
+    suspend fun tryWork(direction: List<WorkerRoutePoint>): RouteAttempt {
+        val attempt = request { match(direction) }
+        val points = attempt.points ?: return attempt
+        val fit = withContext(Dispatchers.Default) { workFit(direction, points) }
+        return RouteAttempt(points.takeIf { fit == WorkFit.MATCHED }, fit.detail)
     }
 
     val sections = mutableListOf<WorkerRouteSection>()
     var missingTransfers = 0
     var previousEnd: WorkerRoutePoint? = null
-    for (line in work) {
-        val routedWork = request { match(line) }?.takeIf { candidate ->
-            withContext(Dispatchers.Default) { followsWork(line, candidate) }
-        }
+    for ((index, line) in work.withIndex()) {
+        val forward = tryWork(line)
+        val reverse = if (forward.points == null && forward.detail != "request_budget") tryWork(line.asReversed()) else null
+        val routedWork = forward.points ?: reverse?.points
+        val reversedWork = reverse?.points != null
+        routeDebug("work ${index + 1}/${work.size}: forward=${forward.detail}, reverse=${reverse?.detail ?: "not_needed"}")
         val points = routedWork ?: line
         val start = points.first()
         val end = previousEnd
         if (end != null && needsTransfer(end, start)) {
-            val transfer = request { connect(end, start) }?.takeIf { connected(it, end, start) }
+            val attempt = request { connect(end, start) }
+            val transfer = attempt.points?.takeIf { connected(it, end, start) }
             if (transfer == null) {
                 missingTransfers++
+                routeDebug("gap $index-${index + 1}: ${if (attempt.points == null) attempt.detail else "endpoints_or_geometry"}")
             } else {
                 sections.add(WorkerRouteSection(transfer, transfer = true))
+                routeDebug("gap $index-${index + 1}: matched")
             }
         }
-        sections.add(WorkerRouteSection(points, transfer = false, assigned = line, matched = routedWork != null))
+        sections.add(WorkerRouteSection(points, transfer = false, assigned = line, matched = routedWork != null,
+            reversedWork = reversedWork))
         previousEnd = points.last()
     }
-    return NativeWorkerRoute(sections, missingTransfers)
+    val result = NativeWorkerRoute(sections, missingTransfers)
+    routeDebug("work=${work.size}, unmatched=${result.unmatchedWork}, reversed=${sections.count { it.reversedWork }}, " +
+        "gaps=${sections.count { it.transfer } + missingTransfers}, missing_gaps=$missingTransfers, requests=$requests")
+    return result
+}
+
+private data class RouteAttempt(val points: List<WorkerRoutePoint>?, val detail: String)
+
+private class DrivingRequestFailure(val category: String) : IOException(category)
+
+private fun routeDebug(message: String) {
+    if (BuildConfig.DEBUG) runCatching { Log.d("MapKiTYaRoute", message) }
 }
 
 /** Called only after the Activity has started MapKit on its UI thread. */
@@ -330,30 +371,34 @@ internal class WorkerDrivingRouter {
     }
 
     suspend fun connect(start: WorkerRoutePoint, finish: WorkerRoutePoint): List<WorkerRoutePoint> {
-        val points = requestRoute(listOf(start, finish))
-        if (!connected(points, start, finish)) throw IOException("No road connection between work sections")
+        val points = requestRoute(listOf(start, finish)).firstOrNull().orEmpty()
+        if (!connected(points, start, finish)) throw DrivingRequestFailure("endpoints_or_geometry")
         return points
     }
 
-    suspend fun matchWork(line: List<WorkerRoutePoint>): List<WorkerRoutePoint> =
-        requestRoute(workWaypoints(line))
+    suspend fun matchWork(line: List<WorkerRoutePoint>): List<WorkerRoutePoint> {
+        val candidates = requestRoute(workWaypoints(line), alternatives = 3)
+        return withContext(Dispatchers.Default) {
+            candidates.firstOrNull { followsWork(line, it) } ?: candidates.firstOrNull().orEmpty()
+        }
+    }
 
     suspend fun approach(current: WorkerRoutePoint, start: WorkerRoutePoint): List<WorkerRoutePoint> {
         if (!current.isValid() || !start.isValid()) throw IOException("Invalid approach endpoints")
         if (!needsTransfer(current, start)) return emptyList()
-        val points = requestRoute(listOf(current, start))
+        val points = requestRoute(listOf(current, start)).firstOrNull().orEmpty()
         if (!connected(points, current, start, startTolerance = 150.0) ||
             distance(points.last(), start) > WORK_CORRIDOR_METERS
         ) throw IOException("No road connection to the work start")
         return points
     }
 
-    private suspend fun requestRoute(points: List<WorkerRoutePoint>): List<WorkerRoutePoint> {
-        if (points.size !in 2..MAX_WAYPOINTS || !validLine(points)) throw IOException("Invalid driving waypoints")
-        return requestDrivingRoute(points)
+    private suspend fun requestRoute(points: List<WorkerRoutePoint>, alternatives: Int = 1): List<List<WorkerRoutePoint>> {
+        if (points.size !in 2..MAX_WAYPOINTS || !validLine(points)) throw DrivingRequestFailure("invalid_waypoints")
+        return requestDrivingRoute(points, alternatives)
     }
 
-    private suspend fun requestDrivingRoute(points: List<WorkerRoutePoint>): List<WorkerRoutePoint> =
+    private suspend fun requestDrivingRoute(points: List<WorkerRoutePoint>, alternatives: Int): List<List<WorkerRoutePoint>> =
         withContext(Dispatchers.Main.immediate) {
             val request = DrivingRequest()
             try {
@@ -362,12 +407,16 @@ internal class WorkerDrivingRouter {
                         val listener = object : DrivingSession.DrivingRouteListener {
                             override fun onDrivingRoutes(routes: MutableList<DrivingRoute>) {
                                 if (!awaiting.isActive) return
-                                val route = routes.firstOrNull()?.geometry?.points.orEmpty()
-                                awaiting.resume(route.map { WorkerRoutePoint(it.longitude, it.latitude) })
+                                awaiting.resume(routes.take(alternatives).map { route ->
+                                    route.geometry.points.takeIf { it.size <= MAX_VALIDATION_VERTICES }
+                                        .orEmpty().map { WorkerRoutePoint(it.longitude, it.latitude) }
+                                })
                             }
 
                             override fun onDrivingRoutesError(error: Error) {
-                                if (awaiting.isActive) awaiting.resumeWithException(IOException("MapKit driving request failed"))
+                                if (awaiting.isActive) awaiting.resumeWithException(
+                                    DrivingRequestFailure("provider_${error.javaClass.simpleName}"),
+                                )
                             }
                         }
                         val waypoints = points.mapIndexed { index, point ->
@@ -377,14 +426,14 @@ internal class WorkerDrivingRouter {
                         }
                         request.listener = listener
                         request.session = router.requestRoutes(
-                            waypoints, DrivingOptions().setRoutesCount(1), VehicleOptions(), listener,
+                            waypoints, DrivingOptions().setRoutesCount(alternatives), VehicleOptions(), listener,
                         )
                     }
-                } ?: throw IOException("MapKit driving request timed out")
+                } ?: throw DrivingRequestFailure("timeout")
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: RuntimeException) {
-                throw IOException("MapKit driving router is unavailable", failure)
+                throw DrivingRequestFailure("router_${failure.javaClass.simpleName}")
             } finally {
                 request.release()
             }
