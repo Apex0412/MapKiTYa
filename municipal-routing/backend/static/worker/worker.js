@@ -86,6 +86,9 @@ function resetWorker() {
 
 function showLogin(message = "") {
   resetWorker();
+  document.body.classList.add("signed-out");
+  byId("auth-stage").hidden = false;
+  byId("worker-header").hidden = true;
   byId("session-loading").hidden = true;
   byId("worker-view").hidden = true;
   byId("sign-out").hidden = true;
@@ -109,6 +112,9 @@ async function restoreSession(keepLogin = false) {
       }
       resetWorker();
       state.authenticated = true;
+      document.body.classList.remove("signed-out");
+      byId("auth-stage").hidden = true;
+      byId("worker-header").hidden = false;
       setText("worker-name", typeof session.name === "string" ? session.name : "");
       byId("session-loading").hidden = true;
       byId("login-view").hidden = true;

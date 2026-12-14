@@ -3,16 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#173d35">
+  <meta name="theme-color" content="#0a2029">
   <meta name="robots" content="noindex, nofollow">
   <title>Задания · MapKiTYa</title>
   <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/static/brand/manrope.css">
   <link rel="stylesheet" href="/static/worker/worker.css">
   <script src="/static/vendor/leaflet/leaflet.js" defer></script>
   <script src="/static/worker/worker.js" defer></script>
 </head>
-<body>
-  <header class="topbar">
+<body class="signed-out">
+  <header class="topbar" id="worker-header" hidden>
     <div class="shell topbar-inner">
       <span class="brand"><span class="brand-mark" aria-hidden="true"></span>MapKiTYa</span>
       <button type="button" class="sign-out" id="sign-out" hidden>Выйти</button>
@@ -20,24 +21,28 @@
   </header>
 
   <main class="shell main">
-    <section class="card welcome" id="session-loading" aria-label="Вход">
-      <h1>Задания исполнителя</h1>
-      <p id="session-message" role="status">Проверяем вход…</p>
-      <button type="button" class="button secondary" id="session-retry" hidden>Повторить</button>
-    </section>
+    <div class="auth-stage" id="auth-stage">
+      <div class="auth-art" aria-hidden="true"></div>
+      <span class="brand auth-brand"><span class="brand-mark" aria-hidden="true"></span>MapKiTYa</span>
+      <section class="welcome" id="session-loading" aria-label="Вход">
+        <h1>Задания исполнителя</h1>
+        <p id="session-message" role="status">Проверяем вход…</p>
+        <button type="button" class="button secondary" id="session-retry" hidden>Повторить</button>
+      </section>
 
-    <section class="card welcome" id="login-view" aria-labelledby="login-title" hidden>
-      <h1 id="login-title">Задания исполнителя</h1>
-      <p>Введите код, который вы получили от диспетчера.</p>
-      <form id="login-form">
-        <label for="code">Код доступа</label>
-        <input id="code" name="code" type="text" required maxlength="128"
-          autocomplete="one-time-code" autocapitalize="off" spellcheck="false"
-          aria-describedby="login-error">
-        <p id="login-error" class="field-error" role="alert" hidden></p>
-        <button class="button primary" id="login-submit" type="submit">Войти</button>
-      </form>
-    </section>
+      <section class="welcome" id="login-view" aria-labelledby="login-title" hidden>
+        <h1 id="login-title">Задания исполнителя</h1>
+        <p>Введите код, который вы получили от диспетчера.</p>
+        <form id="login-form">
+          <label for="code">Код доступа</label>
+          <input id="code" name="code" type="text" required maxlength="128"
+            autocomplete="one-time-code" autocapitalize="off" spellcheck="false"
+            aria-describedby="login-error">
+          <p id="login-error" class="field-error" role="alert" hidden></p>
+          <button class="button primary" id="login-submit" type="submit">Войти</button>
+        </form>
+      </section>
+    </div>
 
     <section id="worker-view" hidden>
       <div id="app-notice" class="notice" role="alert" hidden></div>
