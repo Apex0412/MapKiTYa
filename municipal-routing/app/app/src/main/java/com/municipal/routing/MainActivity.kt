@@ -386,31 +386,34 @@ class MainActivity : AppCompatActivity() {
     private fun updateApproach(source: RouteSource?, currentRoute: TaskRoute?, returning: Boolean) {
         val requested = source?.takeUnless { returning }
         if (approach?.source != requested) clearApproach()
-        if (requested == null || approach != null || !foreground || !startedMap) return
+        if (requested == null || !foreground || !startedMap) return
         val destination = currentRoute?.start() ?: workerLines(requested.features)?.firstOrNull()?.firstOrNull()
+        if (approach?.destination != destination) clearApproach()
+        if (approach != null) return
         if (destination == null) {
             approach = TaskApproach(requested, ApproachPhase.Failed)
             return
         }
-        approach = TaskApproach(requested, ApproachPhase.Locating)
+        fun state(phase: ApproachPhase, feature: JsonObject? = null) = TaskApproach(requested, phase, feature, destination)
+        approach = state(ApproachPhase.Locating)
         val job = lifecycleScope.launch(start = CoroutineStart.LAZY) {
             val request = coroutineContext[Job]
             val result = try {
                 when (val origin = locationControls.routeOrigin()) {
                     is ApproachOrigin.Ready -> {
-                        approach = TaskApproach(requested, ApproachPhase.Building)
+                        approach = state(ApproachPhase.Building)
                         render()
                         val position = WorkerRoutePoint(origin.point.longitude, origin.point.latitude)
                         val routePoints = drivingRouter.approach(position, destination)
-                        if (routePoints.isEmpty()) TaskApproach(requested, ApproachPhase.AtStart)
-                        else TaskApproach(requested, ApproachPhase.Ready, approachFeature(routePoints))
+                        if (routePoints.isEmpty()) state(ApproachPhase.AtStart)
+                        else state(ApproachPhase.Ready, approachFeature(routePoints))
                     }
-                    ApproachOrigin.NeedsPrecisePermission -> TaskApproach(requested, ApproachPhase.Permission)
-                    ApproachOrigin.LocationDisabled -> TaskApproach(requested, ApproachPhase.Disabled)
-                    ApproachOrigin.Unavailable -> TaskApproach(requested, ApproachPhase.Unavailable)
+                    ApproachOrigin.NeedsPrecisePermission -> state(ApproachPhase.Permission)
+                    ApproachOrigin.LocationDisabled -> state(ApproachPhase.Disabled)
+                    ApproachOrigin.Unavailable -> state(ApproachPhase.Unavailable)
                 }
             } catch (_: IOException) {
-                TaskApproach(requested, ApproachPhase.Failed)
+                state(ApproachPhase.Failed)
             }
             if (approachRequest === request) {
                 approachRequest = null
@@ -643,7 +646,12 @@ class MainActivity : AppCompatActivity() {
 
     private enum class ApproachPhase { Locating, Permission, Disabled, Building, Ready, AtStart, Unavailable, Failed }
 
-    private data class TaskApproach(val source: RouteSource, val phase: ApproachPhase, val feature: JsonObject? = null)
+    private data class TaskApproach(
+        val source: RouteSource,
+        val phase: ApproachPhase,
+        val feature: JsonObject? = null,
+        val destination: WorkerRoutePoint? = null,
+    )
 
     private class TaskRoute(val source: RouteSource, private val route: NativeWorkerRoute) {
         private val outbound = route.features(returning = false)
