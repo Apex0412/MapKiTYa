@@ -7,8 +7,8 @@
         <item name="colorOnSurface">@color/worker_text</item>
         <item name="android:windowBackground">@color/worker_background</item>
         <item name="android:statusBarColor">@color/worker_background</item>
-        <item name="android:navigationBarColor">@color/worker_surface</item>
+        <item name="android:navigationBarColor">@color/worker_sheet_surface</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

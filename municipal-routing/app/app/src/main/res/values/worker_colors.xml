@@ -1,13 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="worker_background">#101922</color>
-    <color name="worker_surface">#192630</color>
-    <color name="worker_input">#223542</color>
-    <color name="worker_border">#36505E</color>
+    <color name="worker_background">#101B2A</color>
+    <color name="worker_surface">#1C2A3A</color>
+    <color name="worker_input">#1E2D3D</color>
+    <color name="worker_border">#526377</color>
     <color name="worker_text">#F3F8FA</color>
     <color name="worker_muted">#B9CAD3</color>
     <color name="worker_mint">#9BE8CF</color>
     <color name="worker_mint_ink">#112C28</color>
     <color name="worker_new">#FFD893</color>
     <color name="worker_error">#FFB7A6</color>
+    <color name="worker_sheet_surface">#F7F9F6</color>
+    <color name="worker_sheet_text">#152535</color>
+    <color name="worker_sheet_secondary">#4F626E</color>
+    <color name="worker_sheet_border">#C9D5D5</color>
+    <color name="worker_sheet_handle">#D1D9D8</color>
+    <color name="worker_sheet_error">#9D3626</color>
+    <color name="worker_phase_ink">#20594A</color>
+    <color name="worker_phase_mint">#D9EFE7</color>
+    <color name="worker_phase_amber">#FAE9C9</color>
+    <color name="worker_phase_amber_ink">#714717</color>
 </resources>

@@ -2,6 +2,7 @@ package com.municipal.routing.worker
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -38,7 +39,10 @@ internal class WorkerMap(context: Context, onMapLoaded: () -> Unit) {
     private val amber = ContextCompat.getColor(context, R.color.worker_new)
     private val ink = ContextCompat.getColor(context, R.color.worker_mint_ink)
     private val listener = MapLoadedListener { onMapLoaded() }
-    private val startMark by lazy { marker(context.getString(R.string.worker_map_start), accent) }
+    private val startMark by lazy {
+        val image = BitmapFactory.decodeResource(context.resources, R.drawable.worker_start_pin)
+        marker(context.getString(R.string.worker_map_start), accent, image)
+    }
     private val finishMark by lazy { marker(context.getString(R.string.worker_map_finish), amber) }
     private var visibleFeatures: List<JsonObject> = emptyList()
     private var visibleLeg: String? = null
@@ -144,13 +148,15 @@ internal class WorkerMap(context: Context, onMapLoaded: () -> Unit) {
         }
     }
 
-    private fun marker(label: String, color: Int): ImageProvider {
+    private fun marker(label: String, color: Int, symbol: Bitmap? = null): ImageProvider {
         val density = view.resources.displayMetrics.density
         val brush = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = density * 12f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
-        val width = (brush.measureText(label) + 22f * density).toInt()
+        val imageSize = if (symbol == null) 0 else (17f * density).toInt()
+        val graphicWidth = imageSize + if (symbol == null) 0f else 4f * density
+        val width = (brush.measureText(label) + graphicWidth + 22f * density).toInt()
         val height = (31f * density).toInt()
         val bodyHeight = 25f * density
         val middle = width / 2f
@@ -164,9 +170,13 @@ internal class WorkerMap(context: Context, onMapLoaded: () -> Unit) {
             lineTo(middle + 5f * density, bodyHeight - density)
             close()
         }, brush)
+        if (symbol != null) {
+            val scaled = Bitmap.createScaledBitmap(symbol, imageSize, imageSize, true)
+            canvas.drawBitmap(scaled, 8f * density, (bodyHeight - imageSize) / 2f, brush)
+        }
         brush.color = ink
         brush.textAlign = Paint.Align.CENTER
-        canvas.drawText(label, middle, (bodyHeight - brush.ascent() - brush.descent()) / 2f, brush)
+        canvas.drawText(label, middle + graphicWidth / 2f, (bodyHeight - brush.ascent() - brush.descent()) / 2f, brush)
         return ImageProvider.fromBitmap(bitmap)
     }
 

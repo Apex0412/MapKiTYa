@@ -1,6 +1,7 @@
 package com.municipal.routing
 
 import android.os.Bundle
+import android.content.res.ColorStateList
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
@@ -32,6 +33,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityWorkerBinding
     private val api by lazy { WorkerApi(this) }
     private var workMap: WorkerMap? = null
+    private var initializedMap = false
+    private var startedMap = false
+    private var loadedMap = false
     private val requests = Mutex()
     private var signedIn: Boolean? = null
     private var executorName: String? = null
@@ -52,7 +56,6 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityWorkerBinding.inflate(layoutInflater)
         setContentView(binding.root)
         selectedTaskId = savedInstanceState?.getInt(SELECTED_TASK, -1)?.takeIf { it >= 0 }
-        createMap()
 
         binding.workerAction.setOnClickListener { handlePrimaryAction() }
         binding.workerQueue.setOnClickListener { showTaskList() }
@@ -81,11 +84,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        workMap?.start()
+        if (signedIn == true) startMap()
     }
 
     override fun onStop() {
-        workMap?.stop()
+        stopMap()
         super.onStop()
     }
 
@@ -95,16 +98,34 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun createMap() {
+        initializedMap = true
         if (BuildConfig.MAPKIT_KEY.isBlank()) {
             binding.workerMapMessage.setText(R.string.worker_map_unavailable)
             return
         }
         MapKitFactory.initialize(this)
-        workMap = WorkerMap(this) { binding.workerMapMessage.isVisible = false }.also { map ->
+        workMap = WorkerMap(this) {
+            loadedMap = true
+            binding.workerMapMessage.isVisible = false
+        }.also { map ->
             binding.workerMapContainer.addView(
                 map.view,
                 FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
             )
+        }
+    }
+
+    private fun startMap() {
+        if (!startedMap) workMap?.let { map ->
+            map.start()
+            startedMap = true
+        }
+    }
+
+    private fun stopMap() {
+        if (startedMap) {
+            workMap?.stop()
+            startedMap = false
         }
     }
 
@@ -266,6 +287,16 @@ class MainActivity : AppCompatActivity() {
         val currentRoute = if (routeRequired && selected != null) routeFeatures(selected) else emptyList()
         val loadingRoute = selected != null && routeRequired && loadingRouteId == selected.id
         val routeFailed = selected != null && routeRequired && failedRouteId == selected.id
+        binding.workerHeader.isVisible = authenticated
+        binding.workerEntry.isVisible = !authenticated
+        binding.workerMapContainer.isVisible = authenticated
+        if (authenticated) {
+            if (!initializedMap) createMap()
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) startMap()
+        } else {
+            stopMap()
+        }
+        binding.workerMapMessage.isVisible = authenticated && !loadedMap
         binding.workerIdentity.text = executorName ?: getString(R.string.worker_role)
         binding.workerQueue.isVisible = authenticated
         binding.workerQueue.isEnabled = !busy
@@ -282,7 +313,11 @@ class MainActivity : AppCompatActivity() {
                 else -> statusLabel(it.status)
             })
         }.orEmpty()
-        binding.workerState.setTextColor(ContextCompat.getColor(this, if (selected?.status == "assigned") R.color.worker_new else R.color.worker_mint))
+        val amberBadge = selected?.status == "assigned" || selected?.routeLeg == "return"
+        binding.workerState.setTextColor(ContextCompat.getColor(this, if (amberBadge) R.color.worker_phase_amber_ink else R.color.worker_phase_ink))
+        binding.workerState.backgroundTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(this, if (amberBadge) R.color.worker_phase_amber else R.color.worker_phase_mint),
+        )
         binding.workerTitle.text = selected?.title ?: getString(if (authenticated) R.string.worker_no_jobs else R.string.worker_sign_in_title)
 
         val instructions = when {
