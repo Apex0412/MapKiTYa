@@ -35,7 +35,13 @@ internal class WorkerProgressControls(
     private val api: WorkerApi,
     requestPrecise: () -> Unit,
 ) {
-    private data class WorkKey(val id: Int, val createdAt: String?, val geometryHash: Int)
+    private data class WorkKey(
+        val id: Int,
+        val executor: String,
+        val createdAt: String?,
+        val startedAt: String?,
+        val geometryHash: Int,
+    )
 
     private class CoverageState(
         val key: WorkKey,
@@ -91,7 +97,10 @@ internal class WorkerProgressControls(
     }
 
     fun setTask(next: WorkerTask?) {
-        val key = next?.let { WorkKey(it.id, it.createdAt, it.features.hashCode()) }
+        val key = next?.let {
+            val executor = it.executorId?.let { id -> "id:$id" } ?: "name:${it.executorName.orEmpty()}"
+            WorkKey(it.id, executor, it.createdAt, it.startedAt, it.features.hashCode())
+        }
         if (key != current?.key) {
             current?.geometry?.resetMotion()
             current = if (next != null && key != null) {
@@ -212,7 +221,8 @@ internal class WorkerProgressControls(
     private fun hasPrecisePermission(): Boolean =
         ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-    private fun storageKey(key: WorkKey, leg: String): String = "$endpoint:${key.id}:${key.createdAt}:${key.geometryHash}:$leg"
+    private fun storageKey(key: WorkKey, leg: String): String =
+        "$endpoint:${key.id}:${key.executor}:${key.createdAt}:${key.startedAt}:${key.geometryHash}:$leg"
 
     private fun restore(key: WorkKey, leg: String): List<CoveredRange> =
         preferences.getString(storageKey(key, leg), null).orEmpty().split(',').mapNotNull { pair ->
