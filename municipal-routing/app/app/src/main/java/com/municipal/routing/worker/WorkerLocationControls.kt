@@ -1,0 +1,189 @@
+package com.municipal.routing.worker
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.LocationManager
+import android.net.Uri
+import android.provider.Settings
+import android.view.View
+import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
+import androidx.core.view.isVisible
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.municipal.routing.R
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Controls foreground location access and one-time map centering. */
+internal class WorkerLocationControls(
+    private val activity: AppCompatActivity,
+    private val button: View,
+    private val notice: TextView,
+    private val map: () -> WorkerMap?,
+) {
+    private var mapVisible = false
+    private var foreground = false
+    private var centerOnResume = false
+    private var centerJob: Job? = null
+    private var noticeMessage: Int? = null
+    private val preferences = activity.getPreferences(Context.MODE_PRIVATE)
+    private val manager by lazy { activity.getSystemService(LocationManager::class.java) }
+    private val permissions = activity.registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (hasLocationPermission()) {
+            showNotice(null)
+            if (foreground) moveToLocation() else centerOnResume = true
+        } else {
+            showNotice(R.string.worker_location_denied)
+        }
+    }
+
+    init {
+        button.setOnClickListener { requestCentering() }
+    }
+
+    fun onResume() {
+        foreground = true
+        updateLocationLayer()
+        if (hasLocationPermission() && isLocationEnabled() &&
+            noticeMessage in listOf(R.string.worker_location_denied, R.string.worker_location_disabled)
+        ) {
+            showNotice(null)
+        }
+        if (centerOnResume) {
+            centerOnResume = false
+            if (hasLocationPermission() && isLocationEnabled() && mapVisible) moveToLocation()
+        }
+    }
+
+    fun onPause() {
+        foreground = false
+        cancelCentering()
+        updateLocationLayer()
+    }
+
+    fun setMapVisible(visible: Boolean) {
+        mapVisible = visible
+        button.isVisible = visible
+        if (!visible) {
+            cancelCentering()
+            showNotice(null)
+        } else {
+            notice.isVisible = noticeMessage != null
+        }
+        updateLocationLayer()
+    }
+
+    fun cancelCentering() {
+        centerJob?.cancel()
+        centerJob = null
+        if (noticeMessage == R.string.worker_location_searching) showNotice(null)
+    }
+
+    fun onLocationAvailable() {
+        if (noticeMessage == R.string.worker_location_not_found) showNotice(null)
+    }
+
+    private fun requestCentering() {
+        if (hasLocationPermission()) {
+            moveToLocation()
+            return
+        }
+        if (activity.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION) ||
+            activity.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
+        ) {
+            MaterialAlertDialogBuilder(activity)
+                .setTitle(R.string.worker_my_location)
+                .setMessage(R.string.worker_location_rationale)
+                .setPositiveButton(R.string.worker_location_allow) { _, _ -> askForPermission() }
+                .setNegativeButton(R.string.worker_close, null)
+                .show()
+        } else if (preferences.getBoolean(REQUESTED_LOCATION_PERMISSION, false)) {
+            offerSettings(
+                R.string.worker_location_denied,
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null)),
+            )
+        } else {
+            askForPermission()
+        }
+    }
+
+    private fun askForPermission() {
+        preferences.edit().putBoolean(REQUESTED_LOCATION_PERMISSION, true).apply()
+        permissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+    }
+
+    private fun moveToLocation() {
+        val workerMap = map()?.takeIf { foreground && mapVisible } ?: return
+        cancelCentering()
+        if (!isLocationEnabled()) {
+            updateLocationLayer()
+            offerSettings(R.string.worker_location_disabled, Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+            return
+        }
+        updateLocationLayer()
+        val precise = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (workerMap.centerOnUserLocation(precise)) {
+            showNotice(null)
+            return
+        }
+
+        showNotice(R.string.worker_location_searching)
+        centerJob = activity.lifecycleScope.launch {
+            val located = withTimeoutOrNull(CENTER_TIMEOUT_MS) {
+                while (!workerMap.centerOnUserLocation(precise)) delay(350L)
+                true
+            } == true
+            showNotice(if (located) null else R.string.worker_location_not_found)
+        }
+    }
+
+    private fun offerSettings(@StringRes message: Int, intent: Intent) {
+        showNotice(message)
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.worker_my_location)
+            .setMessage(message)
+            .setPositiveButton(R.string.worker_location_settings) { _, _ ->
+                try {
+                    activity.startActivity(intent)
+                    centerOnResume = true
+                } catch (_: ActivityNotFoundException) {
+                    showNotice(message)
+                }
+            }
+            .setNegativeButton(R.string.worker_close, null)
+            .show()
+    }
+
+    private fun showNotice(@StringRes message: Int?) {
+        noticeMessage = message
+        notice.isVisible = mapVisible && message != null
+        message?.let(notice::setText)
+    }
+
+    private fun updateLocationLayer() {
+        map()?.setUserLocationVisible(foreground && mapVisible && hasLocationPermission() && isLocationEnabled())
+    }
+
+    private fun isLocationEnabled(): Boolean = manager?.let(LocationManagerCompat::isLocationEnabled) == true
+
+    private fun hasLocationPermission(): Boolean =
+        hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION) || hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+
+    private fun hasPermission(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(activity, permission) == PackageManager.PERMISSION_GRANTED
+
+    private companion object {
+        const val REQUESTED_LOCATION_PERMISSION = "requested_worker_location_permission"
+        const val CENTER_TIMEOUT_MS = 12_000L
+    }
+}

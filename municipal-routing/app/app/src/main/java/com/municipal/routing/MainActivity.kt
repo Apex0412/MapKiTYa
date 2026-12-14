@@ -18,6 +18,7 @@ import com.google.gson.JsonObject
 import com.municipal.routing.databinding.ActivityWorkerBinding
 import com.municipal.routing.worker.WorkerApi
 import com.municipal.routing.worker.WorkerApiException
+import com.municipal.routing.worker.WorkerLocationControls
 import com.municipal.routing.worker.WorkerMap
 import com.municipal.routing.worker.WorkerSession
 import com.municipal.routing.worker.WorkerTask
@@ -31,6 +32,7 @@ import kotlinx.coroutines.sync.withLock
 /** Mobile work inbox and map for the assigned executor. */
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityWorkerBinding
+    private lateinit var locationControls: WorkerLocationControls
     private val api by lazy { WorkerApi(this) }
     private var workMap: WorkerMap? = null
     private var initializedMap = false
@@ -55,11 +57,15 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityWorkerBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        locationControls = WorkerLocationControls(this, binding.workerLocation, binding.workerLocationNotice) { workMap }
         selectedTaskId = savedInstanceState?.getInt(SELECTED_TASK, -1)?.takeIf { it >= 0 }
 
         binding.workerAction.setOnClickListener { handlePrimaryAction() }
         binding.workerQueue.setOnClickListener { showTaskList() }
-        binding.workerFitMap.setOnClickListener { workMap?.fit() }
+        binding.workerFitMap.setOnClickListener {
+            locationControls.cancelCentering()
+            workMap?.fit()
+        }
         binding.workerReadMore.setOnClickListener { showFullInstructions() }
         binding.workerCode.setOnEditorActionListener { _, action, _ ->
             if (action == EditorInfo.IME_ACTION_GO) {
@@ -92,6 +98,16 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    override fun onResume() {
+        super.onResume()
+        locationControls.onResume()
+    }
+
+    override fun onPause() {
+        locationControls.onPause()
+        super.onPause()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         selectedTaskId?.let { outState.putInt(SELECTED_TASK, it) }
         super.onSaveInstanceState(outState)
@@ -104,10 +120,15 @@ class MainActivity : AppCompatActivity() {
             return
         }
         MapKitFactory.initialize(this)
-        workMap = WorkerMap(this) {
-            loadedMap = true
-            binding.workerMapMessage.isVisible = false
-        }.also { map ->
+        workMap = WorkerMap(
+            this,
+            onMapLoaded = {
+                loadedMap = true
+                binding.workerMapMessage.isVisible = false
+            },
+            onLocationAvailable = locationControls::onLocationAvailable,
+            onMapGesture = locationControls::cancelCentering,
+        ).also { map ->
             binding.workerMapContainer.addView(
                 map.view,
                 FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
@@ -296,6 +317,7 @@ class MainActivity : AppCompatActivity() {
             stopMap()
         }
         binding.workerMapMessage.isVisible = authenticated && !loadedMap
+        locationControls.setMapVisible(authenticated && workMap != null)
         binding.workerIdentity.text = executorName ?: getString(R.string.worker_role)
         binding.workerQueue.isVisible = authenticated
         binding.workerQueue.isEnabled = !busy

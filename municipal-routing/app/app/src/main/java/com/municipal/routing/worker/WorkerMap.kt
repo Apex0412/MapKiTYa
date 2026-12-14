@@ -13,6 +13,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.municipal.routing.R
+import com.yandex.mapkit.Animation
 import com.yandex.mapkit.MapKitFactory
 import com.yandex.mapkit.ScreenPoint
 import com.yandex.mapkit.ScreenRect
@@ -23,15 +24,26 @@ import com.yandex.mapkit.geometry.Point
 import com.yandex.mapkit.geometry.Polygon
 import com.yandex.mapkit.geometry.Polyline
 import com.yandex.mapkit.geometry.PolylinePosition
+import com.yandex.mapkit.layers.ObjectEvent
+import com.yandex.mapkit.map.CameraListener
 import com.yandex.mapkit.map.CameraPosition
+import com.yandex.mapkit.map.CameraUpdateReason
 import com.yandex.mapkit.map.IconStyle
 import com.yandex.mapkit.map.MapLoadedListener
 import com.yandex.mapkit.mapview.MapView
+import com.yandex.mapkit.user_location.UserLocationLayer
+import com.yandex.mapkit.user_location.UserLocationObjectListener
+import com.yandex.mapkit.user_location.UserLocationView
 import com.yandex.runtime.image.ImageProvider
 import java.lang.ref.WeakReference
 
 /** Renders a task in the map area above the bottom sheet. */
-internal class WorkerMap(context: Context, onMapLoaded: () -> Unit) {
+internal class WorkerMap(
+    context: Context,
+    onMapLoaded: () -> Unit,
+    onLocationAvailable: () -> Unit,
+    onMapGesture: () -> Unit,
+) {
     val view = MapView(context)
     private val map = view.mapWindow.map
     private val collection = map.mapObjects.addCollection()
@@ -39,6 +51,17 @@ internal class WorkerMap(context: Context, onMapLoaded: () -> Unit) {
     private val amber = ContextCompat.getColor(context, R.color.worker_new)
     private val ink = ContextCompat.getColor(context, R.color.worker_mint_ink)
     private val listener = MapLoadedListener { onMapLoaded() }
+    private val cameraListener = CameraListener { _, _, reason, _ ->
+        if (reason == CameraUpdateReason.GESTURES) onMapGesture()
+    }
+    private val userLocationListener = object : UserLocationObjectListener {
+        override fun onObjectAdded(view: UserLocationView) = onLocationAvailable()
+
+        override fun onObjectRemoved(view: UserLocationView) = Unit
+
+        override fun onObjectUpdated(view: UserLocationView, event: ObjectEvent) = onLocationAvailable()
+    }
+    private var userLocation: UserLocationLayer? = null
     private val startMark by lazy {
         val image = BitmapFactory.decodeResource(context.resources, R.drawable.worker_start_pin)
         marker(context.getString(R.string.worker_map_start), accent, image)
@@ -51,6 +74,7 @@ internal class WorkerMap(context: Context, onMapLoaded: () -> Unit) {
     init {
         map.isNightModeEnabled = true
         map.setMapLoadedListener(WeakReference(listener))
+        map.addCameraListener(WeakReference(cameraListener))
         map.move(CameraPosition(Point(54.92, 37.42), 11f, 0f, 0f))
     }
 
@@ -60,8 +84,31 @@ internal class WorkerMap(context: Context, onMapLoaded: () -> Unit) {
     }
 
     fun stop() {
+        setUserLocationVisible(false)
         view.onStop()
         MapKitFactory.getInstance().onStop()
+    }
+
+    fun setUserLocationVisible(visible: Boolean) {
+        if (!visible && userLocation == null) return
+        val layer = userLocation ?: MapKitFactory.getInstance().createUserLocationLayer(view.mapWindow).apply {
+            setAutoZoomEnabled(false)
+            setHeadingModeActive(false)
+            resetAnchor()
+            setObjectListener(WeakReference(userLocationListener))
+        }.also { userLocation = it }
+        if (layer.isVisible != visible) layer.isVisible = visible
+    }
+
+    fun currentUserPosition(): Point? =
+        userLocation?.takeIf { it.isVisible }?.cameraPosition()?.target
+
+    fun centerOnUserLocation(precise: Boolean): Boolean {
+        val position = currentUserPosition() ?: return false
+        val camera = map.cameraPosition
+        val zoom = if (precise) maxOf(camera.zoom, 16f) else 13.5f
+        map.move(CameraPosition(position, zoom, camera.azimuth, camera.tilt), Animation(Animation.Type.SMOOTH, 0.3f), null)
+        return true
     }
 
     fun render(features: List<JsonObject>, leg: String? = null): Boolean {

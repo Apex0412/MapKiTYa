@@ -90,20 +90,68 @@
             android:textSize="14sp"
             android:visibility="gone" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/workerFitMap"
-            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+        <LinearLayout
             android:layout_width="wrap_content"
-            android:layout_height="48dp"
+            android:layout_height="wrap_content"
             android:layout_gravity="top|end"
             android:layout_margin="12dp"
-            android:text="@string/worker_fit_map"
-            android:textAllCaps="false"
+            android:gravity="end"
+            android:orientation="vertical">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/workerFitMap"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:text="@string/worker_fit_map"
+                android:textAllCaps="false"
+                android:textColor="@color/worker_text"
+                android:visibility="gone"
+                app:backgroundTint="@color/worker_surface"
+                app:cornerRadius="14dp"
+                app:strokeColor="@color/worker_border" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/workerLocation"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="@string/worker_my_location"
+                android:gravity="center"
+                android:insetBottom="0dp"
+                android:insetTop="0dp"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                android:tooltipText="@string/worker_my_location"
+                android:visibility="gone"
+                app:backgroundTint="@color/worker_surface"
+                app:cornerRadius="14dp"
+                app:icon="@drawable/ic_worker_location"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconSize="24dp"
+                app:iconTint="@color/worker_mint"
+                app:strokeColor="@color/worker_border" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/workerLocationNotice"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_marginStart="12dp"
+            android:layout_marginTop="12dp"
+            android:layout_marginEnd="137dp"
+            android:accessibilityLiveRegion="polite"
+            android:background="@drawable/worker_location_notice_background"
+            android:fontFamily="sans-serif-medium"
+            android:paddingStart="11dp"
+            android:paddingTop="7dp"
+            android:paddingEnd="11dp"
+            android:paddingBottom="7dp"
             android:textColor="@color/worker_text"
-            android:visibility="gone"
-            app:backgroundTint="@color/worker_surface"
-            app:cornerRadius="14dp"
-            app:strokeColor="@color/worker_border" />
+            android:textSize="13sp"
+            android:visibility="gone" />
 
         <FrameLayout
             android:id="@+id/workerEntry"
