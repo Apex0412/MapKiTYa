@@ -4,6 +4,10 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
+    <queries>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+    </queries>
+
     <application
         android:name=".MunicipalRoutingApplication"
         android:allowBackup="true"
@@ -14,6 +18,9 @@
         android:roundIcon="@mipmap/worker_launcher"
         android:supportsRtl="true"
         android:theme="@style/Theme.MapKiTYa.Worker">
+        <activity
+            android:name=".navigation.RoadNavigationActivity"
+            android:exported="false" />
         <activity
             android:name=".DispatcherUsersActivity"
             android:exported="false"

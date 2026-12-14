@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="road_nav_open">Навигация</string>
+    <string name="road_nav_waiting">Ищем точное местоположение…</string>
+    <string name="road_nav_load">Загружаем задание…</string>
+    <string name="road_nav_plan">Строим маршрут по OpenStreetMap…</string>
+    <string name="road_nav_rerouting">Строим проезд обратно к заданию…</string>
+    <string name="road_nav_unconfigured">Сервер маршрутов OpenStreetMap пока не настроен.</string>
+    <string name="road_nav_bad_task">Откройте активное задание с рабочими линиями.</string>
+    <string name="road_nav_no_route">Не удалось получить проезд по дорогам. Повторите построение.</string>
+    <string name="road_nav_partial">Часть маршрута без проезда. Проверьте выделенный участок на карте.</string>
+    <string name="road_nav_permission">Разрешите точное местоположение для ведения.</string>
+    <string name="road_nav_allow">Разрешить</string>
+    <string name="road_nav_enable_location">Включите определение местоположения.</string>
+    <string name="road_nav_mute">Выключить голос</string>
+    <string name="road_nav_unmute">Включить голос</string>
+    <string name="road_nav_no_voice">На телефоне недоступен синтез речи на русском.</string>
+    <string name="road_nav_overview">Обзор</string>
+    <string name="road_nav_follow">Следовать</string>
+    <string name="road_nav_close">К заданию</string>
+    <string name="road_nav_retry">Повторить</string>
+    <string name="road_nav_approach">Подъезд</string>
+    <string name="road_nav_work">Рабочий участок</string>
+    <string name="road_nav_transfer">Переезд</string>
+    <string name="road_nav_arrived">Вы на месте</string>
+    <string name="road_nav_meter">%1$d м</string>
+    <string name="road_nav_km">%1$.1f км</string>
+    <string name="road_nav_minute">%1$d мин</string>
+    <string name="road_nav_remaining">%1$s · %2$s · %3$s</string>
+    <string name="road_nav_voice_in_distance">Через %1$d метров. %2$s</string>
+</resources>

@@ -13,6 +13,8 @@ def mapKitKey = providers.gradleProperty('YANDEX_MAPKIT_KEY')
     .orElse(localProperties.getProperty('YANDEX_MAPKIT_KEY', '')).get()
 def backendUrl = providers.gradleProperty('BACKEND_BASE_URL')
     .orElse(localProperties.getProperty('BACKEND_BASE_URL', 'http://10.0.2.2:5000/')).get()
+def osmRouterUrl = providers.gradleProperty('OSM_ROUTER_URL')
+    .orElse(localProperties.getProperty('OSM_ROUTER_URL', '')).get()
 
 android {
     namespace 'com.municipal.routing'
@@ -28,6 +30,7 @@ android {
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField 'String', 'MAPKIT_KEY', groovy.json.JsonOutput.toJson(mapKitKey)
         buildConfigField 'String', 'BACKEND_URL', groovy.json.JsonOutput.toJson(backendUrl)
+        buildConfigField 'String', 'OSM_ROUTER_URL', groovy.json.JsonOutput.toJson(osmRouterUrl)
     }
 
     buildTypes {

@@ -26,6 +26,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.municipal.routing.databinding.ActivityWorkerBinding
+import com.municipal.routing.navigation.RoadNavigationActivity
 import com.municipal.routing.worker.ApproachOrigin
 import com.municipal.routing.worker.NativeWorkerRoute
 import com.municipal.routing.worker.WorkerApi
@@ -136,6 +137,11 @@ class MainActivity : AppCompatActivity() {
 
         binding.workerAction.setOnClickListener { handlePrimaryAction() }
         binding.workerQueue.setOnClickListener { showTaskList() }
+        binding.workerNavigation.setOnClickListener {
+            task?.takeIf { it.status == "in_progress" && hasWorkerLines(it.features) }?.let {
+                startActivity(RoadNavigationActivity.intent(this, it.id))
+            }
+        }
         binding.workerProfileButton.setOnClickListener { if (signedIn == true) profileEditor.show() }
         binding.workerFitMap.setOnClickListener {
             locationControls.cancelCentering()
@@ -747,6 +753,7 @@ class MainActivity : AppCompatActivity() {
         val visibleLeg = if (currentRoute.isNotEmpty()) selected?.routeLeg else null
         binding.workerFitMap.isVisible = workMap?.render(visibleFeatures, visibleLeg) == true
         binding.workerFitMap.setText(if (source != null) R.string.worker_fit_route else R.string.worker_fit_map)
+        binding.workerNavigation.isVisible = authenticated && source != null
         progressControls.setTask(selected.takeIf { authenticated })
     }
 

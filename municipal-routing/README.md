@@ -65,6 +65,12 @@ Swipe down on the gray handle at the top of the assignment sheet to collapse it 
 
 For a round trip, tap **Start return leg** after finishing the outbound task route. The app reverses the task geometry locally, including the connections between work sections. The return ends at the first work section. Tap **Complete work** after the last required leg. If a road match fails, the app keeps the assigned lines visible and offers a retry. Check the phone's internet connection and the MapKit key's driving route access if route requests keep failing.
 
+#### OpenStreetMap navigation in RoadMap
+
+Set `OSM_ROUTER_URL` in `app/local.properties` or as a Gradle property to the address of an OSRM driving service on a road graph covering your work area. The endpoint must be reachable from the phone. A release build uses HTTPS. The Android debug build also works with a router on a trusted local network or behind `adb reverse`.
+
+Open an active job and tap **Navigation** on the map. RoadMap requests driving paths and maneuvers from the configured router, shows the next turn and the remaining distance, and uses Android's installed Russian text-to-speech engine for spoken prompts. A sustained departure from the route triggers a new connection to the current work leg. The remaining work lines retain their order. RoadMap keeps the outbound work geometry for a round trip and displays any section the router cannot verify or drive in reverse. The route from the worker's current position is temporary and is outside the GPS work percentage. The navigator credits [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+
 Keep RoadMap visible during active work to record GPS coverage. The app counts travel along assigned work lines. It counts repeated coverage on the same leg once. For a round trip, the outbound and return legs are measured separately and each contributes half of the total percentage. RoadMap shares the phone's current position with the Yandex MapKit SDK to calculate the approach. For GPS progress, it syncs only the derived work-coverage ranges to the MapKiTYa server.
 
 The phone also needs a connection to the MapKiTYa server to receive assignments and sync status. Keep the portal or RoadMap open for live updates.

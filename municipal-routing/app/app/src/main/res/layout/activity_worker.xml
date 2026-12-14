@@ -88,6 +88,22 @@
             android:layout_height="match_parent"
             android:visibility="gone" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/workerNavigation"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_gravity="bottom|start"
+            android:layout_marginStart="12dp"
+            android:layout_marginBottom="28dp"
+            android:text="@string/road_nav_open"
+            android:textAllCaps="false"
+            android:textColor="@color/worker_mint_ink"
+            android:visibility="gone"
+            app:backgroundTint="@color/worker_mint"
+            app:cornerRadius="14dp"
+            app:strokeColor="@color/worker_mint" />
+
         <TextView
             android:id="@+id/workerMapMessage"
             android:layout_width="wrap_content"
