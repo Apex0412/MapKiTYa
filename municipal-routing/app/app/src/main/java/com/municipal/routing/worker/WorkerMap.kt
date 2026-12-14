@@ -50,6 +50,9 @@ internal class WorkerMap(
     private val accent = ContextCompat.getColor(context, R.color.worker_mint)
     private val amber = ContextCompat.getColor(context, R.color.worker_new)
     private val ink = ContextCompat.getColor(context, R.color.worker_mint_ink)
+    private val approachBlue = 0xFF7AB9FF.toInt()
+    private val transferGray = 0xFFC3CCDA.toInt()
+    private val assignmentTeal = 0xAA76B8AF.toInt()
     private val listener = MapLoadedListener { onMapLoaded() }
     private val cameraListener = CameraListener { _, _, reason, _ ->
         if (reason == CameraUpdateReason.GESTURES) {
@@ -122,21 +125,22 @@ internal class WorkerMap(
         visibleLeg = leg
         collection.clear()
         val positions = mutableListOf<Point>()
+        val workPositions = mutableListOf<Point>()
         for (feature in features) {
             val geometry = feature.get("geometry")?.takeIf { it.isJsonObject }?.asJsonObject ?: continue
             val coords = geometry.get("coordinates")?.arrayOrNull() ?: continue
-            val transfer = feature.getAsJsonObject("properties")?.get("kind")?.asString == "transfer"
+            val kind = kindOf(feature)
             when (geometry.get("type")?.asString) {
-                "LineString" -> drawLine(coords, positions, leg, transfer)
+                "LineString" -> addLinePoints(drawLine(coords, leg, kind), positions, workPositions, kind)
                 "MultiLineString" -> coords.forEach {
-                    it.arrayOrNull()?.let { line -> drawLine(line, positions, leg, transfer) }
+                    it.arrayOrNull()?.let { line -> addLinePoints(drawLine(line, leg, kind), positions, workPositions, kind) }
                 }
-                "Polygon" -> drawPolygon(coords, positions)
-                "MultiPolygon" -> coords.forEach { it.arrayOrNull()?.let { polygon -> drawPolygon(polygon, positions) } }
+                "Polygon" -> drawPolygon(coords, positions, kind)
+                "MultiPolygon" -> coords.forEach { it.arrayOrNull()?.let { polygon -> drawPolygon(polygon, positions, kind) } }
             }
         }
         points = positions
-        if (leg != null && positions.isNotEmpty()) drawEndpoints(positions)
+        if (leg != null && workPositions.isNotEmpty()) drawEndpoints(workPositions)
         view.post { if (allowAutomaticFit) fitGeometry() }
         return points.isNotEmpty()
     }
@@ -159,22 +163,66 @@ internal class WorkerMap(
         map.move(CameraPosition(camera.target, minOf(camera.zoom, 17f), 0f, 0f))
     }
 
-    private fun drawLine(coordinates: JsonArray, positions: MutableList<Point>, leg: String?, transfer: Boolean) {
+    private fun addLinePoints(
+        line: List<Point>,
+        visible: MutableList<Point>,
+        work: MutableList<Point>,
+        kind: SegmentKind,
+    ) {
+        visible.addAll(line)
+        if (kind == SegmentKind.WORK || kind == SegmentKind.WORK_UNMATCHED) work.addAll(line)
+    }
+
+    private fun kindOf(feature: JsonObject): SegmentKind {
+        val properties = feature.get("properties")?.takeIf(JsonElement::isJsonObject)?.asJsonObject
+        val type = (properties?.get("kind") ?: properties?.get("type"))?.takeIf(JsonElement::isJsonPrimitive)?.asString
+        return when (type) {
+            "approach" -> SegmentKind.APPROACH
+            "assignment" -> SegmentKind.ASSIGNMENT
+            "transfer" -> SegmentKind.TRANSFER
+            "work_unmatched" -> SegmentKind.WORK_UNMATCHED
+            else -> SegmentKind.WORK
+        }
+    }
+
+    private fun drawLine(coordinates: JsonArray, leg: String?, kind: SegmentKind): List<Point> {
         val line = coordinates.mapNotNull(::position)
-        if (line.size < 2) return
-        positions.addAll(line)
-        val color = if (leg == "return") amber else accent
+        if (line.size < 2) return emptyList()
+        val color = when (kind) {
+            SegmentKind.APPROACH -> approachBlue
+            SegmentKind.TRANSFER -> transferGray
+            SegmentKind.WORK_UNMATCHED -> amber
+            SegmentKind.ASSIGNMENT -> assignmentTeal
+            SegmentKind.WORK -> if (leg == "return") amber else accent
+        }
         collection.addPolyline(Polyline(line)).apply {
             setStrokeColor(color)
-            strokeWidth = if (leg != null && transfer) 4f else 6f
-            outlineWidth = 2f
-            outlineColor = ink
-            zIndex = 2f
-            if (leg != null && transfer) {
-                setDashLength(9f)
-                setGapLength(6f)
+            strokeWidth = when (kind) {
+                SegmentKind.APPROACH -> 5f
+                SegmentKind.TRANSFER -> 4f
+                SegmentKind.WORK_UNMATCHED -> 5.5f
+                SegmentKind.ASSIGNMENT -> 2.75f
+                SegmentKind.WORK -> 6f
             }
-            if (leg != null) {
+            outlineWidth = if (kind == SegmentKind.ASSIGNMENT) 0f else 2f
+            outlineColor = ink
+            zIndex = if (kind == SegmentKind.ASSIGNMENT) 0f else if (kind == SegmentKind.WORK) 3f else 2f
+            when (kind) {
+                SegmentKind.APPROACH -> {
+                    setDashLength(14f)
+                    setGapLength(8f)
+                }
+                SegmentKind.TRANSFER -> {
+                    setDashLength(8f)
+                    setGapLength(7f)
+                }
+                SegmentKind.WORK_UNMATCHED -> {
+                    setDashLength(3f)
+                    setGapLength(7f)
+                }
+                else -> Unit
+            }
+            if (leg != null && kind != SegmentKind.ASSIGNMENT && kind != SegmentKind.WORK_UNMATCHED) {
                 val segment = (0 until line.lastIndex).maxByOrNull { index ->
                     val a = line[index]
                     val b = line[index + 1]
@@ -185,6 +233,7 @@ internal class WorkerMap(
                 addArrow(PolylinePosition(segment, 0.55), 17f, color).setOutlineColor(ink)
             }
         }
+        return line
     }
 
     private fun drawEndpoints(positions: List<Point>) {
@@ -237,14 +286,14 @@ internal class WorkerMap(
         return ImageProvider.fromBitmap(bitmap)
     }
 
-    private fun drawPolygon(coordinates: JsonArray, positions: MutableList<Point>) {
+    private fun drawPolygon(coordinates: JsonArray, positions: MutableList<Point>, kind: SegmentKind) {
         val rings = coordinates.mapNotNull { it.arrayOrNull() }.map { it.mapNotNull(::position) }
         val outer = rings.firstOrNull()?.takeIf { it.size >= 4 } ?: return
         positions.addAll(outer)
         val holes = rings.drop(1).filter { it.size >= 4 }.map(::LinearRing)
         collection.addPolygon(Polygon(LinearRing(outer), holes)).apply {
-            strokeColor = accent
-            fillColor = (accent and 0x00FFFFFF) or 0x38000000
+            strokeColor = if (kind == SegmentKind.ASSIGNMENT) assignmentTeal else accent
+            fillColor = (accent and 0x00FFFFFF) or (if (kind == SegmentKind.ASSIGNMENT) 0x25000000 else 0x38000000)
             strokeWidth = 2f
             zIndex = 1f
         }
@@ -259,4 +308,6 @@ internal class WorkerMap(
     }
 
     private fun JsonElement.arrayOrNull(): JsonArray? = if (isJsonArray) asJsonArray else null
+
+    private enum class SegmentKind { APPROACH, TRANSFER, WORK_UNMATCHED, ASSIGNMENT, WORK }
 }
