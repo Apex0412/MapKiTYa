@@ -37,6 +37,9 @@ const puckFace = document.createElement("span");
 puckFace.className = "gps-puck-face";
 puck.appendChild(puckFace);
 const gpsIcon = L.divIcon({ html: puck, className: "gps-icon", iconSize: [48, 48], iconAnchor: [24, 24] });
+const finishBadge = document.createElement("span");
+finishBadge.className = "finish-badge";
+const finishIcon = L.divIcon({ html: finishBadge, className: "finish-icon", iconSize: [30, 30], iconAnchor: [15, 15] });
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 let legs = [];
@@ -46,6 +49,9 @@ let paintedFraction = -1;
 let following = true;
 let followZoom = 16.5;
 let marker = null;
+let finishMarker = null;
+let requestedPoint = null;
+let requestedBearing = null;
 let displayedPoint = null;
 let displayedHeading = null;
 let stageRotated = false;
@@ -140,6 +146,7 @@ function syncStage(rotated) {
 
 function setMapBearing(heading) {
   stage.style.setProperty("--stage-bearing", `${-heading}deg`);
+  stage.style.setProperty("--upright-bearing", `${heading}deg`);
 }
 
 function moveCamera() {
@@ -147,10 +154,10 @@ function moveCamera() {
   const heading = displayedHeading ?? 0;
   syncStage(displayedHeading !== null);
   setMapBearing(heading);
-  const radius = heading * Math.PI / 180;
+  const radians = heading * Math.PI / 180;
   const openHeight = Math.max(1, viewport.clientHeight - paddingTop - paddingBottom);
   const offset = openHeight * .16 + (paddingTop - paddingBottom) / 2;
-  const pan = L.point(-offset * Math.sin(radius), offset * Math.cos(radius));
+  const pan = L.point(-offset * Math.sin(radians), offset * Math.cos(radians));
   const screen = map.project(displayedPoint, followZoom);
   const center = map.unproject(screen.subtract(pan), followZoom);
   if (map.getZoom() === followZoom) map.panTo(center, { animate: false, noMoveStart: true });
@@ -162,12 +169,39 @@ function fitVisible(includeLocation = true) {
   if (wholeRouteBounds.isValid()) bounds.extend(wholeRouteBounds);
   if (includeLocation && marker) bounds.extend(marker.getLatLng());
   if (!bounds.isValid() || viewport.clientHeight < paddingTop + paddingBottom + 50) return;
+  const rightControls = viewport.clientWidth < viewport.clientHeight ? 74 : 0;
   map.fitBounds(bounds, {
-    paddingTopLeft: [24, 28 + paddingTop],
-    paddingBottomRight: [24, 28 + paddingBottom],
+    paddingTopLeft: [30, 30 + paddingTop],
+    paddingBottomRight: [30 + rightControls, 30 + paddingBottom],
     maxZoom: 16.5,
     animate: false,
   });
+}
+
+function updateFinishVisibility() {
+  if (!finishMarker) return;
+  const zoom = map.getZoom();
+  const overlapsLocation = displayedPoint && map.project(displayedPoint, zoom)
+    .distanceTo(map.project(finishMarker.getLatLng(), zoom)) < 43;
+  const opacity = overlapsLocation ? 0 : 1;
+  if (finishMarker.options.opacity !== opacity) finishMarker.setOpacity(opacity);
+}
+
+function placeFinish(position) {
+  if (!position) {
+    finishMarker?.remove();
+    finishMarker = null;
+  } else if (finishMarker) {
+    finishMarker.setLatLng(position);
+  } else {
+    finishMarker = L.marker(position, {
+      icon: finishIcon,
+      interactive: false,
+      keyboard: false,
+      zIndexOffset: 60,
+    }).addTo(map);
+  }
+  updateFinishVisibility();
 }
 
 function stopFollowing() {
@@ -179,24 +213,29 @@ function stopFollowing() {
 
 function animateFix(fix) {
   const next = L.latLng(fix.position);
+  const bearing = Number.isFinite(fix.bearing) ? fix.bearing : null;
+  if (requestedPoint?.equals(next, 0) && requestedBearing === bearing) return;
+  requestedPoint = next;
+  requestedBearing = bearing;
   const from = displayedPoint ?? next;
-  const hasBearing = Number.isFinite(fix.bearing);
-  const fromHeading = displayedHeading ?? fix.bearing ?? 0;
-  const turn = hasBearing ? ((fix.bearing - fromHeading) % 360 + 540) % 360 - 180 : 0;
-  const duration = displayedPoint && from.distanceTo(next) < 220 && !reducedMotion.matches ? 480 : 0;
+  const fromHeading = displayedHeading ?? bearing ?? 0;
+  const turn = bearing !== null ? ((bearing - fromHeading) % 360 + 540) % 360 - 180 : 0;
+  const distance = from.distanceTo(next);
+  const duration = displayedPoint && (distance > 0 || turn !== 0) && distance < 220 && !reducedMotion.matches ? 480 : 0;
 
   if (!marker) {
     marker = L.marker(from, { icon: gpsIcon, interactive: false, keyboard: false, zIndexOffset: 150 }).addTo(map);
   }
-  puck.classList.toggle("has-bearing", hasBearing);
+  puck.classList.toggle("has-bearing", bearing !== null);
   cancelAnimationFrame(positionFrame);
   const started = performance.now();
   function frame(now) {
     const fraction = duration ? Math.min(1, (now - started) / duration) : 1;
     const easedTurn = 1 - (1 - fraction) * (1 - fraction);
     displayedPoint = interpolate(from, next, fraction);
-    if (hasBearing) displayedHeading = fromHeading + turn * easedTurn;
+    if (bearing !== null) displayedHeading = fromHeading + turn * easedTurn;
     marker.setLatLng(displayedPoint);
+    updateFinishVisibility();
     puck.style.setProperty("--gps-bearing", `${displayedHeading ?? 0}deg`);
     if (following) moveCamera();
     if (fraction < 1) positionFrame = requestAnimationFrame(frame);
@@ -213,6 +252,7 @@ mapContainer.addEventListener("keydown", (event) => {
   if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "+", "-"].includes(event.key)) stopFollowing();
 }, { capture: true });
 map.on("dragstart", stopFollowing);
+map.on("zoomend", updateFinishVisibility);
 
 new ResizeObserver(() => {
   syncStage(stageRotated);
@@ -227,10 +267,13 @@ window.RoadMapNavigation = {
   setPlan(plan) {
     legs = (plan.legs ?? []).map(drawingLeg);
     wholeRouteBounds = L.latLngBounds([]);
+    let finish = null;
     for (const leg of legs) {
       if (!leg.routed && leg.kind !== "UNMATCHED_WORK") continue;
       for (const point of leg.points) wholeRouteBounds.extend(point);
+      if (leg.routed && leg.points.length >= 2) finish = leg.points.at(-1);
     }
+    placeFinish(finish);
     paintedLeg = -1;
     paintProgress(0, 0);
     if (following && !marker) fitVisible(false);
@@ -242,14 +285,20 @@ window.RoadMapNavigation = {
   showLocation(fix) {
     animateFix(fix);
   },
+  setLocationStale(stale) {
+    puck.classList.toggle("is-stale", stale);
+  },
   clearLocation() {
     cancelAnimationFrame(positionFrame);
     marker?.remove();
     marker = null;
+    requestedPoint = null;
+    requestedBearing = null;
     displayedPoint = null;
     displayedHeading = null;
     syncStage(false);
     setMapBearing(0);
+    updateFinishVisibility();
   },
   follow() {
     following = true;

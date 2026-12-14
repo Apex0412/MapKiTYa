@@ -98,3 +98,38 @@ body { overflow: hidden; }
 .gps-puck-face::before, .gps-puck-face::after { content: ""; position: absolute; inset: 0; }
 .gps-puck-face::before { background: #ecfffd78; clip-path: polygon(50% 0, 50% 72%, 10% 89%); }
 .gps-puck-face::after { background: #103c9961; clip-path: polygon(50% 0, 93% 89%, 50% 72%); }
+.gps-puck.is-stale { filter: grayscale(1) drop-shadow(0 3px 4px #19303b54); }
+
+.finish-icon { background: none; border: 0; transition: opacity .16s ease-out; }
+.finish-badge {
+  position: relative;
+  display: block;
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #122b4c;
+  box-shadow: 0 2px 6px #102b4c66;
+  transform: rotate(var(--upright-bearing, 0deg));
+}
+.finish-badge::before {
+  position: absolute;
+  top: 6px;
+  left: 7px;
+  width: 2px;
+  height: 15px;
+  border-radius: 1px;
+  background: #fff;
+  content: "";
+}
+.finish-badge::after {
+  position: absolute;
+  top: 6px;
+  left: 9px;
+  width: 11px;
+  height: 8px;
+  background: #fff;
+  clip-path: polygon(0 0, 100% 0, 77% 50%, 100% 100%, 0 100%);
+  content: "";
+}

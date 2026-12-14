@@ -243,7 +243,8 @@ class MainActivity : AppCompatActivity() {
         renderedTaskPanel = state
         binding.workerTaskPanelContent.isVisible = !collapsed
         val panel = binding.workerTaskPanel
-        panel.setPaddingRelative(panel.paddingStart, panelDp(if (hasTask) 0 else 10), panel.paddingEnd, panelDp(if (hasTask) 10 else 14))
+        val bottomPadding = panelDp(if (collapsed) 10 else if (hasTask) 16 else 14)
+        panel.setPaddingRelative(panel.paddingStart, panelDp(if (hasTask) 0 else 10), panel.paddingEnd, bottomPadding)
 
         val handle = binding.workerTaskHandle
         handle.layoutParams = handle.layoutParams.apply { height = panelDp(if (collapsed) 44 else if (hasTask) 32 else 15) }
@@ -572,7 +573,13 @@ class MainActivity : AppCompatActivity() {
         val job = lifecycleScope.launch(start = CoroutineStart.LAZY) {
             val request = coroutineContext[Job]
             val result = try {
-                when (val origin = locationControls.routeOrigin()) {
+                val origin = locationControls.routeOrigin {
+                    if (approachRequest === request) {
+                        approach = state(ApproachPhase.Unavailable)
+                        render()
+                    }
+                }
+                when (origin) {
                     is ApproachOrigin.Ready -> {
                         approach = state(ApproachPhase.Building)
                         render()

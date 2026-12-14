@@ -5,7 +5,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /** An OSRM road entrance may lie outside a courtyard. Preview its heading before guidance starts. */
-internal class RoadEntry(private val plan: NavigationPlan, private val origin: NavigationPoint) {
+internal class RoadEntry(plan: NavigationPlan, private val origin: NavigationPoint) {
     private val approach = plan.legs.firstOrNull()?.takeIf { it.kind == NavigationLegKind.APPROACH && it.isRouted }
     private val start = approach?.geometry?.firstOrNull()
     private val toward = start?.let { first -> approach?.geometry?.firstOrNull { navigationDistance(first, it) >= 1.0 } }
@@ -22,12 +22,16 @@ internal class RoadEntry(private val plan: NavigationPlan, private val origin: N
             return null
         }
         if (meters > 45.0) return Preview(meters, null, null)
-        val lat = Math.toRadians(start.latitude)
-        val end = Math.toRadians(toward.latitude)
-        val lon = Math.toRadians(toward.longitude - start.longitude)
-        val heading = atan2(sin(lon) * cos(end), cos(lat) * sin(end) - sin(lat) * cos(end) * cos(lon))
-        return Preview(meters, start, ((Math.toDegrees(heading) + 360.0) % 360.0).toFloat())
+        return Preview(meters, start, headingTo(start, toward))
     }
+}
+
+internal fun headingTo(start: NavigationPoint, toward: NavigationPoint): Float {
+    val lat = Math.toRadians(start.latitude)
+    val end = Math.toRadians(toward.latitude)
+    val lon = Math.toRadians(toward.longitude - start.longitude)
+    val heading = atan2(sin(lon) * cos(end), cos(lat) * sin(end) - sin(lat) * cos(end) * cos(lon))
+    return ((Math.toDegrees(heading) + 360.0) % 360.0).toFloat()
 }
 
 internal fun NavigationLeg.traveledFraction(offset: Double): Double {

@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.View
@@ -17,6 +18,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationListenerCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.core.os.CancellationSignal
 import androidx.core.view.isVisible
@@ -26,7 +28,9 @@ import com.municipal.routing.R
 import com.yandex.mapkit.geometry.Point
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -149,26 +153,34 @@ internal class WorkerLocationControls(
 
     /** Coordinates remain in this foreground request and are passed only to the native route builder. */
     @SuppressLint("MissingPermission")
-    suspend fun routeOrigin(): ApproachOrigin {
-        if (!foreground || !mapVisible) return ApproachOrigin.Unavailable
-        if (!hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) return ApproachOrigin.NeedsPrecisePermission
-        if (!isLocationEnabled()) return ApproachOrigin.LocationDisabled
+    suspend fun routeOrigin(onWaitingForFix: () -> Unit): ApproachOrigin {
+        routeOriginBlocker()?.let { return it }
         val locationManager = manager ?: return ApproachOrigin.Unavailable
         val enabled = locationManager.getProviders(true)
         val providers = listOf("fused", LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
             .filter { it in enabled }
+        if (providers.isEmpty()) return ApproachOrigin.Unavailable
         val cached = providers.mapNotNull { provider ->
             runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()?.takeIf(::recentPreciseFix)
         }.maxByOrNull(Location::getElapsedRealtimeNanos)
-        val current = cached ?: requestFreshOrigin(locationManager, providers.take(2))
-        if (!foreground || !mapVisible) return ApproachOrigin.Unavailable
-        if (!hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) return ApproachOrigin.NeedsPrecisePermission
-        if (!isLocationEnabled()) return ApproachOrigin.LocationDisabled
-        return if (current != null && recentPreciseFix(current)) {
-            ApproachOrigin.Ready(Point(current.latitude, current.longitude))
-        } else {
-            ApproachOrigin.Unavailable
+        val liveProviders = providers.take(2)
+        val current = cached ?: requestFreshOrigin(locationManager, liveProviders)
+        routeOriginBlocker()?.let { return it }
+        val fix = current?.takeIf(::recentPreciseFix) ?: run {
+            onWaitingForFix()
+            currentCoroutineContext().ensureActive()
+            awaitLateOrigin(locationManager, liveProviders)
         }
+        routeOriginBlocker()?.let { return it }
+        return fix?.takeIf(::recentPreciseFix)?.let { ApproachOrigin.Ready(Point(it.latitude, it.longitude)) }
+            ?: ApproachOrigin.Unavailable
+    }
+
+    private fun routeOriginBlocker(): ApproachOrigin? = when {
+        !foreground || !mapVisible -> ApproachOrigin.Unavailable
+        !hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) -> ApproachOrigin.NeedsPrecisePermission
+        !isLocationEnabled() -> ApproachOrigin.LocationDisabled
+        else -> null
     }
 
     @SuppressLint("MissingPermission")
@@ -203,6 +215,37 @@ internal class WorkerLocationControls(
             return withTimeoutOrNull(ORIGIN_TIMEOUT_MS) { result.await() }
         } finally {
             signals.forEach(CancellationSignal::cancel)
+            if (cancelOriginRequest === cancel) cancelOriginRequest = null
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun awaitLateOrigin(locationManager: LocationManager, providers: List<String>): Location? {
+        cancelOriginRequest?.invoke()
+        val result = CompletableDeferred<Location?>()
+        val cancel: () -> Unit = { result.complete(null) }
+        cancelOriginRequest = cancel
+        val listeners = providers.map { provider ->
+            provider to object : LocationListenerCompat {
+                override fun onLocationChanged(location: Location) {
+                    if (foreground && mapVisible && recentPreciseFix(location)) result.complete(location)
+                }
+            }
+        }
+        try {
+            val registered = listeners.count { (provider, listener) ->
+                try {
+                    locationManager.requestLocationUpdates(provider, LATE_ORIGIN_INTERVAL_MS, 0f, listener, Looper.getMainLooper())
+                    true
+                } catch (_: SecurityException) {
+                    false
+                } catch (_: IllegalArgumentException) {
+                    false
+                }
+            }
+            return if (registered == 0) null else withTimeoutOrNull(LATE_ORIGIN_TIMEOUT_MS) { result.await() }
+        } finally {
+            listeners.forEach { (_, listener) -> runCatching { locationManager.removeUpdates(listener) } }
             if (cancelOriginRequest === cancel) cancelOriginRequest = null
         }
     }
@@ -326,6 +369,8 @@ internal class WorkerLocationControls(
         const val CENTER_TIMEOUT_MS = 12_000L
         const val LATE_FIX_GRACE_MS = 6_000L
         const val ORIGIN_TIMEOUT_MS = 9_000L
+        const val LATE_ORIGIN_TIMEOUT_MS = 20_000L
+        const val LATE_ORIGIN_INTERVAL_MS = 1_000L
         const val ORIGIN_MAX_AGE_NS = 10_000_000_000L
     }
 }

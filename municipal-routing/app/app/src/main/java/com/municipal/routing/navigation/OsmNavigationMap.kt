@@ -32,6 +32,7 @@ internal class OsmNavigationMap(context: Context) : FrameLayout(context) {
     private var route = JSONObject()
     private var routeProgress: JSONArray? = null
     private var location: JSONObject? = null
+    private var locationStale = false
     private var viewport = JSONArray().put(0).put(0)
     private var pendingZoom = 0
     private var onFollowInterrupted: (() -> Unit)? = null
@@ -79,6 +80,7 @@ internal class OsmNavigationMap(context: Context) : FrameLayout(context) {
                 call("setViewportPadding", viewport)
                 call("setPlan", route)
                 routeProgress?.let { call("setProgress", it) }
+                call("setLocationStale", locationStale)
                 location?.let { call("showLocation", it) }
                 call(if (following) "follow" else "overview")
                 if (pendingZoom != 0) call("zoomBy", pendingZoom)
@@ -151,6 +153,13 @@ internal class OsmNavigationMap(context: Context) : FrameLayout(context) {
     fun clearLocation() {
         location = null
         call("clearLocation")
+    }
+
+    /** Keep the last drawn position and course while Android is waiting for a fresh fix. */
+    fun setLocationStale(stale: Boolean) {
+        if (locationStale == stale) return
+        locationStale = stale
+        call("setLocationStale", stale)
     }
 
     fun follow() {

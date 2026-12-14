@@ -71,6 +71,9 @@ class RoadNavigationActivity : AppCompatActivity() {
     private var taskJob: Job? = null
     private var sessionJob: Job? = null
     private var lastFix: Location? = null
+    private var previewFix: Location? = null
+    private var previewWork: NavigationPlan? = null
+    private var previewedEntry = false
     private var foreground = false
     private var subscribed = false
     private var waitingForRetry = false
@@ -169,11 +172,7 @@ class RoadNavigationActivity : AppCompatActivity() {
                     if (plan != null && !staleFix && currentPosition() == null && routeJob?.isActive != true &&
                         !binding.navigationRetry.isVisible && hasPreciseAccess() && subscribed
                     ) {
-                        staleFix = true
-                        map.clearLocation()
-                        tts?.stop()
-                        binding.navigationSpeed.setText(R.string.road_nav_speed_unknown)
-                        showStatus(R.string.road_nav_no_gps)
+                        pauseGuidance()
                     }
                 }
             }
@@ -207,8 +206,9 @@ class RoadNavigationActivity : AppCompatActivity() {
         sessionJob?.cancel()
         sessionJob = null
         lastFix = null
-        map.clearLocation()
-        staleFix = false
+        previewFix = null
+        if (plan != null && !binding.navigationRetry.isVisible) pauseGuidance()
+        else map.clearLocation()
         tts?.stop()
         super.onPause()
     }
@@ -278,6 +278,28 @@ class RoadNavigationActivity : AppCompatActivity() {
                 locationManager.getLastKnownLocation(provider)?.let(::onFix)
             }
         }
+        if (!subscribed) {
+            showStatus(R.string.road_nav_no_gps, R.string.road_nav_retry, ::startLocation)
+        } else if (plan == null && !waitingForRetry) {
+            buildInitial()
+        }
+    }
+
+    private fun pauseGuidance() {
+        staleFix = true
+        map.setLocationStale(true)
+        tts?.stop()
+        with(binding) {
+            navigationSpeed.setText(R.string.road_nav_speed_unknown)
+            navigationDistance.isVisible = false
+            navigationArrow.scaleX = 1f
+            navigationArrow.setImageResource(R.drawable.road_nav_alert)
+            navigationInstruction.setText(R.string.road_nav_no_gps)
+            navigationRoad.isVisible = true
+            navigationRoad.setText(R.string.road_nav_last_position)
+            navigationArrival.setText(R.string.road_nav_speed_unknown)
+            navigationStageLabel.setText(R.string.road_nav_paused)
+        }
     }
 
     private fun stopLocation() {
@@ -289,16 +311,30 @@ class RoadNavigationActivity : AppCompatActivity() {
         val elapsed = SystemClock.elapsedRealtime()
         val fixTime = fix.elapsedRealtimeNanos / 1_000_000
         val pos = NavigationPoint(fix.latitude, fix.longitude)
-        if (!foreground || !pos.isValid() || !fix.hasAccuracy() || fix.accuracy > 42f || elapsed - fixTime !in 0L..10_000L ||
-            (lastFix?.elapsedRealtimeNanos ?: 0L) >= fix.elapsedRealtimeNanos
+        if (!foreground || !pos.isValid() || !fix.hasAccuracy() || !fix.accuracy.isFinite() ||
+            fix.accuracy <= 0f || (lastFix?.elapsedRealtimeNanos ?: 0L) >= fix.elapsedRealtimeNanos
         ) return
+        val age = elapsed - fixTime
+        if (fix.accuracy > 30f || age !in 0L..10_000L) {
+            // An approximate fix can orient the initial preview, never the live guidance tracker.
+            if (plan == null && !previewedEntry && !waitingForRetry && fix.accuracy <= 105f && age in 0L..40_000L &&
+                (previewFix?.elapsedRealtimeNanos ?: 0L) < fix.elapsedRealtimeNanos
+            ) {
+                previewFix = fix
+                if (previewWork != null) buildInitial()
+            }
+            return
+        }
         lastFix = fix
-        staleFix = false
+        if (staleFix && !previewedEntry) {
+            map.setLocationStale(false)
+            staleFix = false
+        }
         binding.navigationSpeed.text = if (fix.hasSpeed() && fix.speed.isFinite() && fix.speed >= 0f) {
             (if (fix.speed < 0.7f) 0 else (fix.speed * 3.6f).roundToInt()).toString()
         } else getString(R.string.road_nav_speed_unknown)
         if (guidance == null) {
-            map.showLocation(pos.toMapPoint(), fix.drivingBearing())
+            if (!previewedEntry) map.showLocation(pos.toMapPoint(), fix.drivingBearing())
             if (!waitingForRetry) buildInitial()
             return
         }
@@ -344,12 +380,20 @@ class RoadNavigationActivity : AppCompatActivity() {
         showStatus(R.string.road_nav_plan)
         routeJob = lifecycleScope.launch {
             try {
-                val cache = WorkNavigationCache(this@RoadNavigationActivity, selected, work)
-                val outbound = withContext(Dispatchers.IO) { cache.load() }
-                    ?: planner.planWork(work).also { if (it.isComplete) withContext(Dispatchers.IO) { cache.save(it) } }
-                val returning = selected.routeLeg == "return"
-                val workPlan = if (returning) planner.planWork(work, returning = true, outbound = outbound) else outbound
-                connect(workPlan, workPlan.start ?: throw IOException("No work geometry"))
+                val workPlan = previewWork ?: run {
+                    val cache = WorkNavigationCache(this@RoadNavigationActivity, selected, work)
+                    val outbound = withContext(Dispatchers.IO) { cache.load() }
+                        ?: planner.planWork(work).also { if (it.isComplete) withContext(Dispatchers.IO) { cache.save(it) } }
+                    if (selected.routeLeg == "return") planner.planWork(work, returning = true, outbound = outbound)
+                    else outbound
+                }
+                val destination = workPlan.start ?: throw IOException("No work geometry")
+                if (currentPosition() == null) {
+                    previewWork = workPlan.takeIf { it.isComplete }
+                    showPreview(workPlan, destination)
+                    if (currentPosition() == null) return@launch
+                }
+                connect(workPlan, destination)
             } catch (_: IOException) {
                 retryInitial()
             } catch (_: IllegalArgumentException) {
@@ -358,11 +402,42 @@ class RoadNavigationActivity : AppCompatActivity() {
         }
     }
 
+    private suspend fun showPreview(workPlan: NavigationPlan, destination: NavigationPoint) {
+        val approximate = previewFix?.takeIf {
+            SystemClock.elapsedRealtime() - it.elapsedRealtimeNanos / 1_000_000 in 0L..40_000L
+        }?.let { NavigationPoint(it.latitude, it.longitude) }
+        val approach = if (approximate == null) null else try {
+            planner.approach(approximate, destination)
+        } catch (_: IOException) {
+            null
+        }
+        if (currentPosition() != null) return
+        val preview = workPlan.withApproach(approach)
+        map.setPlan(preview)
+        showStatus(R.string.road_nav_waiting)
+        if (approach == null) {
+            map.clearLocation()
+            // Keep follow mode armed for the first precise fix unless the driver chose overview.
+            if (following) map.follow() else map.overview()
+            return
+        }
+        // The arrow identifies the proposed start, not a live vehicle. Rebuild from the first good fix.
+        previewedEntry = true
+        staleFix = true
+        val entrance = approach.geometry.first()
+        val next = approach.geometry.firstOrNull { navigationDistance(entrance, it) >= 1.0 }
+        val heading = next?.let { headingTo(entrance, it) }
+        map.showLocation(entrance.toMapPoint(), heading)
+        map.setLocationStale(true)
+        if (following) map.follow() else map.overview()
+        binding.navigationStage.setText(R.string.road_nav_preview)
+    }
+
     private fun retryInitial() {
         waitingForRetry = true
         showStatus(R.string.road_nav_no_route, R.string.road_nav_retry) {
             waitingForRetry = false
-            if (currentPosition() != null) buildInitial() else showStatus(R.string.road_nav_waiting)
+            buildInitial()
         }
     }
 
@@ -403,6 +478,11 @@ class RoadNavigationActivity : AppCompatActivity() {
 
     private fun setPlan(next: NavigationPlan, origin: NavigationPoint) {
         plan = next
+        previewWork = null
+        previewFix = null
+        previewedEntry = false
+        staleFix = false
+        map.setLocationStale(false)
         guidance = NavigationGuidance(next)
         roadEntry = RoadEntry(next, origin)
         retryRejoin = false
@@ -498,6 +578,7 @@ class RoadNavigationActivity : AppCompatActivity() {
             navigationStageLabel.isVisible = false
             navigationStats.isVisible = false
             navigationStage.isVisible = action == null
+            navigationStage.setText(R.string.road_nav_open)
             navigationRetry.isVisible = action != null && run != null
             if (action != null && run != null) {
                 navigationRetry.setText(action)

@@ -42,4 +42,7 @@
     <string name="road_nav_short_work">Работа</string>
     <string name="road_nav_no_gps">Ждём сигнал GPS…</string>
     <string name="road_nav_voice_in_distance">Через %1$d метров. %2$s</string>
+    <string name="road_nav_last_position">Последняя позиция</string>
+    <string name="road_nav_paused">Пауза GPS</string>
+    <string name="road_nav_preview">Предварительный маршрут</string>
 </resources>
