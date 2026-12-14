@@ -7,6 +7,7 @@ import os
 import secrets
 import sqlite3
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -30,6 +31,8 @@ LOGIN_WINDOW = 300
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_FEATURES = 256
 MAX_POSITIONS = 20_000
+MAX_BATCH = 64
+PLANNING_PATHS = {"zones", "roads", "grid", "assign", "routes", "export", "sessions"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS executors (
@@ -70,6 +73,7 @@ class DispatchStore:
     database: Path
     secret: bytes
     password_digest: bytes
+    planner: Callable[[list[dict], list[int]], list[dict]] | None
 
     def digest(self, role: str, credential: str) -> bytes:
         return hmac.digest(self.secret, f"{role}\0{credential}".encode(), "sha256")
@@ -109,7 +113,7 @@ def private_value(path: Path, generate) -> str:
     return value
 
 
-def register_dispatch_api(app: Flask, register_roads=None) -> None:
+def register_dispatch_api(app: Flask, register_roads=None, plan_assignments=None) -> None:
     """Initialize private local state and attach dispatch pages and APIs."""
 
     database_override = os.getenv("MAPKITYA_DISPATCH_DB")
@@ -136,7 +140,7 @@ def register_dispatch_api(app: Flask, register_roads=None) -> None:
 
     if len(secret) < 32 or not 1 <= len(password) <= 512:
         raise ValueError("Dispatch session secret or dispatcher password has an invalid size.")
-    app.extensions["mapkitya_dispatch"] = DispatchStore(database_path, secret, password_digest)
+    app.extensions["mapkitya_dispatch"] = DispatchStore(database_path, secret, password_digest, plan_assignments)
     app.secret_key = secret
     app.config.update(
         SESSION_COOKIE_NAME="mapkitya_dispatch",
@@ -231,8 +235,9 @@ def require_role(role: str):
     def decorate(handler):
         @wraps(handler)
         def protected(*args, **kwargs):
-            if session.get("role") != role:
-                return fail("Sign in to continue.", 401 if not session.get("role") else 403)
+            denied = role_error(role)
+            if denied is not None:
+                return denied
             return handler(*args, **kwargs)
 
         return protected
@@ -242,6 +247,20 @@ def require_role(role: str):
 
 require_dispatcher = require_role("dispatcher")
 require_worker = require_role("worker")
+
+
+def role_error(role: str):
+    actual_role = session.get("role")
+    if actual_role != role:
+        return fail("Sign in to continue.", 401 if not actual_role else 403)
+    return None
+
+
+def restrict_legacy_planning():
+    if request.path.lstrip("/").split("/", 1)[0] not in PLANNING_PATHS:
+        return None
+    denied = role_error("dispatcher")
+    return denied if denied is not None else validate_request()
 
 
 def login_attempt(role: str):
@@ -464,6 +483,50 @@ def now_utc() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
+def check_executor_id(identifier) -> int:
+    if type(identifier) is not int or not 0 < identifier < 2**63:
+        raise InvalidInput("Choose a valid executor.")
+    return identifier
+
+
+def executor_names(connection: sqlite3.Connection, identifiers: list[int]) -> dict[int, str]:
+    placeholders = ",".join("?" for _ in identifiers)
+    rows = connection.execute(
+        f"SELECT id, name FROM executors WHERE id IN ({placeholders})", identifiers
+    ).fetchall()
+    return {row["id"]: row["name"] for row in rows}
+
+
+@dispatch_blueprint.post("/auto-plan")
+@require_dispatcher
+def auto_plan():
+    data = payload()
+    features = data.get("features")
+    if not features:
+        return fail("Select at least one map feature.")
+    serialized_features(features)
+    identifiers = data.get("executor_ids")
+    if not isinstance(identifiers, list) or not 1 <= len(identifiers) <= MAX_BATCH:
+        return fail(f"Choose between 1 and {MAX_BATCH} executors.")
+    identifiers = [check_executor_id(identifier) for identifier in identifiers]
+    if len(set(identifiers)) != len(identifiers):
+        return fail("Choose each executor once.")
+    dispatch = store()
+    if dispatch.planner is None:
+        return fail("Automatic planning is unavailable.", 503)
+    with database(dispatch.database) as connection:
+        names = executor_names(connection, identifiers)
+    if len(names) != len(identifiers):
+        return fail("One or more executors were not found.", 404)
+    try:
+        planned = dispatch.planner(features, identifiers)
+    except ValueError as exc:
+        return fail(str(exc))
+    return jsonify(ok=True, groups=[
+        {**group, "executor_name": names[group["executor_id"]]} for group in planned
+    ])
+
+
 @dispatch_blueprint.get("/tasks")
 @require_dispatcher
 def list_dispatch_tasks():
@@ -472,27 +535,61 @@ def list_dispatch_tasks():
     return jsonify(ok=True, tasks=[task_data(row) for row in rows])
 
 
+@dataclass(frozen=True)
+class TaskDraft:
+    executor_id: int
+    title: str
+    instructions: str
+    features_json: str
+
+
+def task_draft(value) -> TaskDraft:
+    if not isinstance(value, dict):
+        raise InvalidInput("Each task must be an object.")
+    return TaskDraft(
+        executor_id=check_executor_id(value.get("executor_id")),
+        title=field_text(value.get("title"), "Title", 160),
+        instructions=field_text(value.get("instructions", ""), "Instructions", 4000, required=False),
+        features_json=serialized_features(value.get("features", [])),
+    )
+
+
+def insert_tasks(drafts: list[TaskDraft]) -> list[dict] | None:
+    identifiers = list({draft.executor_id for draft in drafts})
+    rows = []
+    with database(store().database, write=True) as connection:
+        if len(executor_names(connection, identifiers)) != len(identifiers):
+            return None
+        timestamp = now_utc()
+        for draft in drafts:
+            insert = connection.execute(
+                """INSERT INTO tasks (executor_id, title, instructions, features, status, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, 'assigned', ?, ?)""",
+                (draft.executor_id, draft.title, draft.instructions, draft.features_json, timestamp, timestamp),
+            )
+            rows.append(connection.execute(f"{TASK_QUERY} WHERE tasks.id = ?", (insert.lastrowid,)).fetchone())
+    return [task_data(row) for row in rows]
+
+
 @dispatch_blueprint.post("/tasks")
 @require_dispatcher
 def create_task():
-    data = payload()
-    executor_id = data.get("executor_id")
-    if type(executor_id) is not int or not 0 < executor_id < 2**63:
-        return fail("Choose an executor.")
-    title = field_text(data.get("title"), "Title", 160)
-    instructions = field_text(data.get("instructions", ""), "Instructions", 4000, required=False)
-    features = serialized_features(data.get("features", []))
-    timestamp = now_utc()
-    with database(store().database, write=True) as connection:
-        if connection.execute("SELECT id FROM executors WHERE id = ?", (executor_id,)).fetchone() is None:
-            return fail("Executor not found.", 404)
-        insert = connection.execute(
-            """INSERT INTO tasks (executor_id, title, instructions, features, status, created_at, updated_at)
-               VALUES (?, ?, ?, ?, 'assigned', ?, ?)""",
-            (executor_id, title, instructions, features, timestamp, timestamp),
-        )
-        row = connection.execute(f"{TASK_QUERY} WHERE tasks.id = ?", (insert.lastrowid,)).fetchone()
-    return jsonify(ok=True, task=task_data(row)), 201
+    tasks = insert_tasks([task_draft(payload())])
+    if tasks is None:
+        return fail("Executor not found.", 404)
+    return jsonify(ok=True, task=tasks[0]), 201
+
+
+@dispatch_blueprint.post("/tasks/batch")
+@require_dispatcher
+def create_task_batch():
+    records = payload().get("tasks")
+    if not isinstance(records, list) or not 1 <= len(records) <= MAX_BATCH:
+        return fail(f"Send between 1 and {MAX_BATCH} tasks.")
+    tasks = insert_tasks([task_draft(record) for record in records])
+    if tasks is None:
+        return fail("One or more executors were not found.", 404)
+    return jsonify(ok=True, tasks=tasks), 201
 
 
 @worker_blueprint.get("/tasks")
