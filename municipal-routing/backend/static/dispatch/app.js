@@ -6,6 +6,15 @@ const statusNames = {
   in_progress: "В работе",
   completed: "Выполнено",
 };
+const apiMessages = {
+  "Sign in to continue.": "Войдите в диспетчерскую.",
+  "The dispatcher password is incorrect.": "Неверный пароль диспетчера.",
+  "Too many attempts. Try again in a few minutes.": "Слишком много попыток. Повторите через несколько минут.",
+  "Executor not found.": "Исполнитель не найден. Обновите страницу и выберите его снова.",
+  "One or more executors were not found.": "Не все исполнители найдены. Обновите страницу и выберите исполнителей снова.",
+  "OpenStreetMap roads are temporarily unavailable.": "Дорожные данные OpenStreetMap временно недоступны.",
+  "The OpenStreetMap road query timed out.": "OpenStreetMap не ответил вовремя. Попробуйте ещё раз.",
+};
 const state = {
   map: null,
   mode: "select",
@@ -33,11 +42,13 @@ async function request(path, payload) {
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(payload);
   }
-  const response = await fetch(path, options);
+  const response = await fetch(path, options).catch(() => {
+    throw new Error("Нет связи с сервером. Проверьте подключение.");
+  });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data.ok === false) {
     const detail = [data.error, data.message].find((item) => typeof item === "string");
-    throw new Error(detail || `Ошибка сервера (${response.status})`);
+    throw new Error(apiMessages[detail] || detail || `Ошибка сервера (${response.status})`);
   }
   return data;
 }
@@ -71,7 +82,7 @@ function initializeMap() {
     .addTo(state.map);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
   }).addTo(state.map);
   state.map.createPane("dispatch-roads").style.zIndex = "410";
   state.map.createPane("dispatch-selection").style.zIndex = "420";
@@ -551,8 +562,10 @@ function clearPlan() {
   state.plan = null;
   byId("plan-results").replaceChildren();
   byId("submit-plan").hidden = true;
-  byId("preview-plan").disabled = selectedPlanExecutors().length === 0;
-  message(byId("plan-message"), "");
+  const count = selectedPlanExecutors().length;
+  const tooMany = count > Math.min(state.selection.size, 64);
+  byId("preview-plan").disabled = count === 0 || tooMany;
+  message(byId("plan-message"), tooMany ? "Выберите не более 64 исполнителей. На каждого должен приходиться хотя бы один участок." : "", tooMany);
 }
 
 function currentJob() {
