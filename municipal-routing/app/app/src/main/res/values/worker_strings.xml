@@ -40,6 +40,10 @@
     <string name="worker_read_more">Читать полностью</string>
     <string name="worker_close">Закрыть</string>
     <string name="worker_logout">Выйти</string>
+    <string name="worker_about">О приложении</string>
+    <string name="worker_map_terms">Условия Яндекс Карт</string>
+    <string name="worker_mapkit_terms">Условия API Яндекс Карт</string>
+    <string name="worker_link_unavailable">Не удалось открыть ссылку.</string>
     <string name="worker_unreachable">Связь с сервером недоступна. Проверьте подключение.</string>
     <string name="worker_session_expired">Сессия закончилась. Введите код ещё раз.</string>
     <string name="worker_refresh">Обновить</string>

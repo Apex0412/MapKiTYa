@@ -1,7 +1,10 @@
 package com.municipal.routing
 
-import android.os.Bundle
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.res.ColorStateList
+import android.net.Uri
+import android.os.Bundle
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
@@ -386,6 +389,7 @@ class MainActivity : AppCompatActivity() {
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.worker_jobs)
             .setPositiveButton(R.string.worker_close, null)
+            .setNegativeButton(R.string.worker_about) { _, _ -> showAbout() }
             .setNeutralButton(R.string.worker_logout) { _, _ ->
                 runAction {
                     api.logout()
@@ -403,6 +407,22 @@ class MainActivity : AppCompatActivity() {
             }
         }
         dialog.show()
+    }
+
+    private fun showAbout() {
+        val labels = arrayOf(getString(R.string.worker_map_terms), getString(R.string.worker_mapkit_terms))
+        val links = arrayOf(YANDEX_MAPS_TERMS, YANDEX_MAPKIT_TERMS)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.worker_about)
+            .setItems(labels) { _, position ->
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(links[position])))
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(this, R.string.worker_link_unavailable, Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setPositiveButton(R.string.worker_close, null)
+            .show()
     }
 
     private fun showFullInstructions() {
@@ -431,6 +451,8 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         const val SELECTED_TASK = "selected_worker_task"
         const val POLL_DELAY_MS = 8_000L
+        const val YANDEX_MAPS_TERMS = "https://yandex.ru/legal/maps_termsofuse"
+        const val YANDEX_MAPKIT_TERMS = "https://yandex.ru/legal/maps_api/ru/"
         val ROUTABLE_GEOMETRY = setOf("LineString", "MultiLineString", "Polygon", "MultiPolygon")
     }
 
