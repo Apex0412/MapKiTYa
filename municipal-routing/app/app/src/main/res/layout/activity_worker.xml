@@ -292,6 +292,16 @@
             android:visibility="gone" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/workerRouteRetry"
+            style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:text="@string/worker_route_retry"
+            android:textAllCaps="false"
+            android:textColor="@color/worker_phase_ink"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/workerAction"
             android:layout_width="match_parent"
             android:layout_height="58dp"

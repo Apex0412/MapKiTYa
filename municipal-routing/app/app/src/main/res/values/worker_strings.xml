@@ -29,7 +29,7 @@
     <string name="worker_route_outbound">Туда</string>
     <string name="worker_route_back">Обратно</string>
     <string name="worker_route_start_return">Начать обратный путь</string>
-    <string name="worker_route_failed">Не удалось загрузить маршрут.</string>
+    <string name="worker_route_failed">Не удалось построить маршрут. Можно повторить или продолжить работу с заданием.</string>
     <string name="worker_route_retry">Повторить построение</string>
     <string name="worker_map_start">Старт</string>
     <string name="worker_map_finish">Финиш</string>

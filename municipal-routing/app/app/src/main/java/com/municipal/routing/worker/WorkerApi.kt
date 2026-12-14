@@ -38,9 +38,14 @@ data class WorkerTask(
     @SerializedName("completed_at") val completedAt: String?,
     @SerializedName("round_trip") val roundTrip: Boolean = false,
     @SerializedName("route_leg") private val serverRouteLeg: String? = null,
+    @SerializedName("progress_percent") val progressPercent: Int = 0,
+    @SerializedName("progress") private val serverProgress: Map<String, List<List<Int>>>? = null,
 ) {
     val routeLeg: String
         get() = serverRouteLeg ?: "outbound"
+
+    val progress: Map<String, List<List<Int>>>
+        get() = serverProgress.orEmpty()
 }
 
 class WorkerApiException(val statusCode: Int, message: String) : IOException(message)
@@ -90,16 +95,11 @@ class WorkerApi(context: Context, baseUrl: String = BuildConfig.BACKEND_URL) {
     suspend fun status(id: Int, status: String): WorkerTask =
         request { status(id, mapOf("status" to status)) }.requireTask()
 
-    suspend fun route(id: Int): List<JsonObject> {
-        val route = request { route(id, emptyMap()) }.route
-        if (route?.type != "FeatureCollection" || route.features == null) {
-            throw WorkerApiException(502, "Сервер не вернул геометрию маршрута.")
-        }
-        return route.features
-    }
-
     suspend fun leg(id: Int, leg: String): WorkerTask =
         request { leg(id, mapOf("leg" to leg)) }.requireTask()
+
+    suspend fun progress(id: Int, leg: String, ranges: List<List<Int>>): WorkerTask =
+        request { progress(id, ProgressRequest(leg, ranges)) }.requireTask()
 
     private suspend fun request(
         clearSession: Boolean = false,
@@ -149,11 +149,11 @@ class WorkerApi(context: Context, baseUrl: String = BuildConfig.BACKEND_URL) {
         @POST("api/worker/tasks/{id}/status")
         suspend fun status(@Path("id") id: Int, @Body request: Map<String, String>): Response<Envelope>
 
-        @POST("api/worker/tasks/{id}/route")
-        suspend fun route(@Path("id") id: Int, @Body request: Map<String, String>): Response<Envelope>
-
         @POST("api/worker/tasks/{id}/leg")
         suspend fun leg(@Path("id") id: Int, @Body request: Map<String, String>): Response<Envelope>
+
+        @POST("api/worker/tasks/{id}/progress")
+        suspend fun progress(@Path("id") id: Int, @Body request: ProgressRequest): Response<Envelope>
     }
 
     private data class Envelope(
@@ -163,16 +163,12 @@ class WorkerApi(context: Context, baseUrl: String = BuildConfig.BACKEND_URL) {
         val tasks: List<WorkerTask>?,
         val task: WorkerTask?,
         val error: String?,
-        val route: Route?,
     ) {
         fun requireTask(): WorkerTask = task
             ?: throw WorkerApiException(502, "Сервер не вернул обновлённое задание.")
     }
 
-    private data class Route(
-        val type: String?,
-        val features: List<JsonObject>?,
-    )
+    private data class ProgressRequest(val leg: String, val ranges: List<List<Int>>)
 }
 
 private class WorkerCookies(context: Context, private val base: HttpUrl) : CookieJar {
