@@ -97,6 +97,12 @@ input { min-width: 0; width: 100%; min-height: 52px; padding: 10px 13px; border:
 .map-card { position: relative; z-index: 0; overflow: hidden; }
 .section-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; padding: 9px 14px; }
 .directions { display: inline-flex; align-items: center; gap: 5px; min-height: 44px; padding-inline: 5px; color: #165b45; font-weight: 720; font-size: .9rem; }
+.route-panel { display: grid; justify-items: start; gap: 5px; padding: 0 14px 12px; }
+.route-phase { display: inline-flex; align-items: center; gap: 7px; padding: 4px 9px; border-radius: 8px; background: #e0f0e6; color: #165b45; font-size: .83rem; font-weight: 750; }
+.route-phase[data-ready="true"]::before { content: ""; width: 15px; border-top: 3px solid currentColor; border-radius: 2px; }
+.route-phase[data-leg="return"] { background: #eee7f7; color: #604189; }
+.route-note { color: var(--muted); font-size: .875rem; }
+.route-panel .button { min-height: 44px; margin-top: 2px; }
 .map { height: clamp(255px, 38vh, 390px); background: #e6ebe2; }
 .map-note { padding: 10px 14px; color: var(--muted); font-size: .875rem; }
 .leaflet-container .leaflet-control-attribution { padding: 2px 5px; color: #27332e; background: #ffffffec; }
@@ -110,7 +116,7 @@ input { min-width: 0; width: 100%; min-height: 52px; padding: 10px 13px; border:
   .overview { padding: 28px; }
   .task-card { padding: 19px; }
   .filters button { padding-inline: 14px; }
-  .section-heading, .instructions { padding-inline: 19px; }
+  .section-heading, .instructions, .route-panel { padding-inline: 19px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
