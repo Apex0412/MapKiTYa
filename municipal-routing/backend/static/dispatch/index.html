@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Диспетчерская · MapKiTYa</title>
+  <link rel="stylesheet" href="/static/brand/manrope.css">
   <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="/static/dispatch/style.css">
   <script defer src="/static/vendor/leaflet/leaflet.js"></script>
@@ -12,96 +13,100 @@
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <p class="brand"><span class="brand-mark" aria-hidden="true">M</span>MapKiTYa</p>
+      <p class="brand"><span class="brand-mark" aria-hidden="true"></span>MapKiTYa</p>
       <span class="header-rule" aria-hidden="true"></span>
       <span class="workspace-label">Диспетчерская</span>
-      <button class="topbar-button" id="logout" type="button" hidden>Выйти</button>
+      <button class="topbar-button" id="logout" type="button" hidden><span class="ui-icon icon-exit" aria-hidden="true"></span>Выйти</button>
     </div>
   </header>
 
   <main class="login-layout" id="login-view">
-    <section class="login-card" aria-labelledby="login-heading">
-      <span class="login-mark brand-mark" aria-hidden="true">M</span>
-      <h1 id="login-heading">Вход в диспетчерскую</h1>
-      <p>Войдите, чтобы выбрать участки на карте и выдать задания исполнителям.</p>
-      <form id="login-form">
-        <label for="password">Пароль диспетчера</label>
-        <input id="password" type="password" autocomplete="current-password" required>
-        <button class="primary" type="submit">Войти</button>
-        <p class="feedback" id="login-message" role="status"></p>
-      </form>
-    </section>
+    <div class="login-hero">
+      <p>Планируйте дорожные работы прямо на карте</p>
+    </div>
+    <div class="login-pane">
+      <section class="login-card" aria-labelledby="login-heading">
+        <span class="login-mark brand-mark" aria-hidden="true"></span>
+        <h1 id="login-heading">Вход для диспетчера</h1>
+        <form id="login-form">
+          <label for="password">Пароль</label>
+          <input id="password" type="password" autocomplete="current-password" required>
+          <button class="primary" type="submit">Войти <span aria-hidden="true">→</span></button>
+          <p class="feedback" id="login-message" role="status"></p>
+        </form>
+      </section>
+    </div>
   </main>
 
   <main class="workspace" id="dispatch-view" hidden>
     <div class="workspace-heading">
-      <div>
-        <h1>Задания на карте</h1>
-        <p>Выберите дорожные участки или отметьте их вручную.</p>
-      </div>
+      <h1>Планирование работ</h1>
       <div class="view-switch" aria-label="Раздел диспетчерской">
-        <button class="switch-button" id="show-compose" type="button" aria-pressed="true">Новое задание</button>
-        <button class="switch-button" id="show-tasks" type="button" aria-pressed="false">Выданные</button>
+        <button class="switch-button" id="show-compose" type="button" aria-pressed="true"><span class="ui-icon icon-plus" aria-hidden="true"></span>Создать</button>
+        <button class="switch-button" id="show-tasks" type="button" aria-pressed="false"><span class="ui-icon icon-list" aria-hidden="true"></span>Выданные</button>
       </div>
     </div>
 
     <div class="workspace-grid">
       <section class="map-panel" aria-labelledby="map-heading">
-        <div class="panel-heading">
-          <div>
+        <div class="panel-heading map-heading">
+          <div class="panel-title">
+            <span class="panel-icon"><span class="ui-icon icon-map" aria-hidden="true"></span></span>
+            <div>
             <h2 id="map-heading">Карта участков</h2>
             <p id="map-help">Загрузите дороги для текущей области и нажмите на нужные участки.</p>
+            </div>
           </div>
-          <button id="fit-selection" type="button" hidden>Показать выбранное</button>
+          <button class="fit-button" id="fit-selection" type="button" hidden><span class="ui-icon icon-target" aria-hidden="true"></span>Показать выбранное</button>
         </div>
-        <div class="map-shell">
-          <div id="map" aria-label="Интерактивная карта дорожных участков" aria-describedby="map-help"></div>
-          <div class="map-toolbar" id="map-toolbar">
+        <div class="map-toolbar" id="map-toolbar">
             <div class="map-tools" aria-label="Инструменты карты">
-              <button class="tool-button" data-mode="select" type="button" aria-pressed="true">Участки дорог</button>
-              <button class="tool-button" data-mode="line" type="button" aria-pressed="false">Линия</button>
-              <button class="tool-button" data-mode="area" type="button" aria-pressed="false">Зона</button>
+              <button class="tool-button" data-mode="select" type="button" aria-pressed="true"><span class="ui-icon icon-road" aria-hidden="true"></span>Участки дорог</button>
+              <button class="tool-button" data-mode="line" type="button" aria-pressed="false"><span class="ui-icon icon-line" aria-hidden="true"></span>Линия</button>
+              <button class="tool-button" data-mode="area" type="button" aria-pressed="false"><span class="ui-icon icon-area" aria-hidden="true"></span>Зона</button>
             </div>
             <div class="load-controls" id="load-controls">
-              <button class="load-button" id="load-roads" type="button">Загрузить дороги на карте</button>
-              <button class="tool-button local-roads" id="load-local" type="button" title="Загрузить дороги из RoadCity.kml">Дороги из файла</button>
+              <button class="load-button" id="load-roads" type="button"><span class="ui-icon icon-load" aria-hidden="true"></span>Загрузить дороги</button>
+              <button class="tool-button local-roads" id="load-local" type="button" title="Загрузить дороги из RoadCity.kml"><span class="ui-icon icon-file" aria-hidden="true"></span>Из файла</button>
             </div>
             <div class="draw-controls" id="draw-controls" hidden>
               <button class="tool-button" id="undo-point" type="button" disabled>Убрать точку</button>
               <button class="load-button" id="finish-drawing" type="button" disabled>Завершить</button>
               <button class="tool-button" id="cancel-drawing" type="button">Отменить</button>
             </div>
-          </div>
-          <p class="map-note" id="map-message" role="status"></p>
         </div>
-        <footer class="map-footer">
-          <span><i class="legend-line roads-line" aria-hidden="true"></i> Дороги</span>
-          <span><i class="legend-line selection-line" aria-hidden="true"></i> В задании</span>
-          <span><i class="legend-line draft-line" aria-hidden="true"></i> В выданном задании</span>
-        </footer>
+        <div class="map-shell">
+          <div id="map" aria-label="Интерактивная карта дорожных участков" aria-describedby="map-help"></div>
+          <p class="map-note" id="map-message" role="status"></p>
+          <footer class="map-footer">
+            <span><i class="legend-line roads-line" aria-hidden="true"></i> Дороги</span>
+            <span><i class="legend-line selection-line" aria-hidden="true"></i> Выбрано</span>
+            <span><i class="legend-line draft-line" aria-hidden="true"></i> Выдано</span>
+          </footer>
+        </div>
       </section>
 
       <aside class="inspector" id="compose-panel" aria-labelledby="compose-heading">
         <div class="panel-heading">
-          <div>
+          <div class="panel-title">
+            <span class="panel-icon"><span class="ui-icon icon-plus" aria-hidden="true"></span></span>
             <h2 id="compose-heading">Новое задание</h2>
-            <p>Участки и исполнитель</p>
           </div>
         </div>
         <div class="inspector-body">
           <section class="selection" aria-labelledby="selection-heading">
             <div class="selection-heading">
-              <h3 id="selection-heading">Выбранные участки <span class="count" id="selection-count">0</span></h3>
+              <h3 id="selection-heading">Участки <span class="count" id="selection-count">0</span></h3>
               <button class="text-button" id="clear-selection" type="button" hidden>Очистить</button>
             </div>
             <ul class="selection-list" id="selection-list"></ul>
-            <p id="empty-selection" class="empty-selection">Пока пусто. Нажмите на дорогу или нарисуйте участок на карте.</p>
+            <p id="empty-selection" class="empty-selection">Выберите дорогу или нарисуйте участок.</p>
           </section>
 
           <form id="task-form">
             <div class="field-heading">
               <label for="executor">Исполнитель</label>
-              <button class="text-button" id="open-executor" type="button">Добавить</button>
+              <button class="text-button" id="open-executor" type="button"><span class="ui-icon icon-plus" aria-hidden="true"></span>Добавить</button>
             </div>
             <select id="executor" required>
               <option value="">Выберите исполнителя</option>
@@ -114,8 +119,8 @@
               <input id="round-trip" type="checkbox" aria-labelledby="round-trip-label" aria-describedby="round-trip-help">
               <span><span id="round-trip-label">Туда и обратно</span><small id="round-trip-help">Вернуться к месту начала работы</small></span>
             </label>
-            <button class="primary" id="submit-task" type="submit" disabled>Выдать задание</button>
-            <button class="secondary" id="open-plan" type="button" disabled>Распределить автоматически</button>
+            <button class="primary" id="submit-task" type="submit" disabled>Выдать задание <span aria-hidden="true">→</span></button>
+            <button class="secondary" id="open-plan" type="button" disabled><span class="ui-icon icon-split" aria-hidden="true"></span>Распределить автоматически</button>
             <p class="feedback" id="task-message" role="status"></p>
           </form>
         </div>
