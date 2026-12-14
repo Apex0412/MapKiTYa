@@ -1,16 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2">
   <Placemark>
-    <name>Serpukhov Boundary</name>
+    <name>MapKiTYa demo boundary</name>
     <Polygon>
       <outerBoundaryIs>
         <LinearRing>
           <coordinates>
-            37.3730,54.9298,0
-            37.4855,54.9298,0
-            37.4855,54.9950,0
-            37.3730,54.9950,0
-            37.3730,54.9298,0
+            37.400,54.947,0 37.440,54.947,0 37.440,54.967,0
+            37.400,54.967,0 37.400,54.947,0
           </coordinates>
         </LinearRing>
       </outerBoundaryIs>
