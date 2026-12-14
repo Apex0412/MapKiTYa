@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MapKiTYa.Worker" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="colorPrimary">@color/worker_mint</item>
+        <item name="colorOnPrimary">@color/worker_mint_ink</item>
+        <item name="colorSurface">@color/worker_surface</item>
+        <item name="colorOnSurface">@color/worker_text</item>
+        <item name="android:windowBackground">@color/worker_background</item>
+        <item name="android:statusBarColor">@color/worker_background</item>
+        <item name="android:navigationBarColor">@color/worker_surface</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

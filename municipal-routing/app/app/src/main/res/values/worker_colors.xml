@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="worker_background">#101922</color>
+    <color name="worker_surface">#192630</color>
+    <color name="worker_input">#223542</color>
+    <color name="worker_border">#36505E</color>
+    <color name="worker_text">#F3F8FA</color>
+    <color name="worker_muted">#B9CAD3</color>
+    <color name="worker_mint">#9BE8CF</color>
+    <color name="worker_mint_ink">#112C28</color>
+    <color name="worker_new">#FFD893</color>
+    <color name="worker_error">#FFB7A6</color>
+</resources>

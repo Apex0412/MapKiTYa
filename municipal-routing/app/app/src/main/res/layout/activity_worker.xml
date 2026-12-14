@@ -1,0 +1,186 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/worker_background"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:minHeight="64dp"
+        android:paddingStart="18dp"
+        android:paddingEnd="12dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:text="@string/worker_brand"
+                android:textColor="@color/worker_text"
+                android:textSize="20sp" />
+
+            <TextView
+                android:id="@+id/workerIdentity"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/worker_role"
+                android:textColor="@color/worker_muted"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/workerQueue"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:text="@string/worker_jobs"
+            android:textAllCaps="false"
+            android:textColor="@color/worker_mint"
+            android:visibility="gone"
+            app:cornerRadius="14dp"
+            app:strokeColor="@color/worker_border" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@color/worker_input">
+
+        <FrameLayout
+            android:id="@+id/workerMapContainer"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <TextView
+            android:id="@+id/workerMapMessage"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:layout_margin="24dp"
+            android:gravity="center"
+            android:text="@string/worker_map_loading"
+            android:textColor="@color/worker_muted"
+            android:textSize="14sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/workerFitMap"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_gravity="top|end"
+            android:layout_margin="12dp"
+            android:text="@string/worker_fit_map"
+            android:textAllCaps="false"
+            android:textColor="@color/worker_text"
+            android:visibility="gone"
+            app:backgroundTint="@color/worker_surface"
+            app:cornerRadius="14dp"
+            app:strokeColor="@color/worker_border" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/worker_sheet_background"
+        android:orientation="vertical"
+        android:paddingStart="20dp"
+        android:paddingTop="16dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="12dp">
+
+        <TextView
+            android:id="@+id/workerState"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite"
+            android:fontFamily="sans-serif-medium"
+            android:textColor="@color/worker_mint"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/workerTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="2"
+            android:text="@string/worker_sign_in_title"
+            android:textColor="@color/worker_text"
+            android:textSize="23sp" />
+
+        <TextView
+            android:id="@+id/workerInstructions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:ellipsize="end"
+            android:maxLines="3"
+            android:text="@string/worker_sign_in_help"
+            android:textColor="@color/worker_muted"
+            android:textSize="14sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/workerReadMore"
+            style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:text="@string/worker_read_more"
+            android:textAllCaps="false"
+            android:textColor="@color/worker_mint"
+            android:visibility="gone" />
+
+        <EditText
+            android:id="@+id/workerCode"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/worker_input_background"
+            android:hint="@string/worker_code"
+            android:imeOptions="actionGo"
+            android:inputType="textVisiblePassword|textCapCharacters|textNoSuggestions"
+            android:maxLength="30"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:singleLine="true"
+            android:textColor="@color/worker_text"
+            android:textColorHint="@color/worker_muted"
+            android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/workerError"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:accessibilityLiveRegion="polite"
+            android:textColor="@color/worker_error"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/workerAction"
+            android:layout_width="match_parent"
+            android:layout_height="54dp"
+            android:layout_marginTop="7dp"
+            android:fontFamily="sans-serif-medium"
+            android:text="@string/worker_sign_in"
+            android:textAllCaps="false"
+            android:textColor="@color/worker_mint_ink"
+            android:textSize="16sp"
+            app:backgroundTint="@color/worker_mint"
+            app:cornerRadius="16dp" />
+    </LinearLayout>
+</LinearLayout>

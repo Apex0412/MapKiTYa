@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="worker_brand">MapKiTYa</string>
+    <string name="worker_role">Кабинет исполнителя</string>
+    <string name="worker_jobs">Задания</string>
+    <string name="worker_jobs_count">Задания · %1$d</string>
+    <string name="worker_sign_in_title">Вход исполнителя</string>
+    <string name="worker_sign_in_help">Введите код, полученный от диспетчера.</string>
+    <string name="worker_sign_in">Войти</string>
+    <string name="worker_code">Код доступа</string>
+    <string name="worker_enter_code">Введите код доступа.</string>
+    <string name="worker_processing">Подождите…</string>
+    <string name="worker_no_jobs">Пока нет заданий</string>
+    <string name="worker_wait_dispatcher">Когда диспетчер назначит работу, задание появится здесь.</string>
+    <string name="worker_map_loading">Загружаем карту…</string>
+    <string name="worker_map_unavailable">Карта недоступна</string>
+    <string name="worker_fit_map">К участкам</string>
+    <string name="worker_start">Начать работу</string>
+    <string name="worker_complete">Завершить работу</string>
+    <string name="worker_assigned">Назначено</string>
+    <string name="worker_in_progress">В работе</string>
+    <string name="worker_completed">Выполнено</string>
+    <string name="worker_read_more">Читать полностью</string>
+    <string name="worker_close">Закрыть</string>
+    <string name="worker_logout">Выйти</string>
+    <string name="worker_unreachable">Связь с сервером недоступна. Проверьте подключение.</string>
+    <string name="worker_session_expired">Сессия закончилась. Введите код ещё раз.</string>
+    <string name="worker_refresh">Обновить</string>
+    <string name="worker_new_task">Назначено новое задание</string>
+    <string name="worker_task_list_item">%1$s\n%2$s</string>
+</resources>

@@ -1,32 +1,304 @@
 package com.municipal.routing
 
 import android.os.Bundle
-import android.view.Gravity
-import android.widget.TextView
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
-import androidx.fragment.app.commit
-import com.municipal.routing.ui.MapFragment
+import androidx.core.content.ContextCompat
+import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.municipal.routing.databinding.ActivityWorkerBinding
+import com.municipal.routing.worker.WorkerApi
+import com.municipal.routing.worker.WorkerApiException
+import com.municipal.routing.worker.WorkerMap
+import com.municipal.routing.worker.WorkerSession
+import com.municipal.routing.worker.WorkerTask
+import com.yandex.mapkit.MapKitFactory
+import java.io.IOException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
-/**
- * Main entry point. Hosts a single [MapFragment] responsible for UI logic.
- */
+/** Mobile work inbox and map for the assigned executor. */
 class MainActivity : AppCompatActivity() {
+    private lateinit var binding: ActivityWorkerBinding
+    private val api by lazy { WorkerApi(this) }
+    private var workMap: WorkerMap? = null
+    private val requests = Mutex()
+    private var signedIn: Boolean? = null
+    private var executorName: String? = null
+    private var tasks: List<WorkerTask> = emptyList()
+    private var selectedTaskId: Int? = null
+    private var receivedTaskList = false
+    private var busy = false
+    private var error: String? = null
+
+    private val task: WorkerTask?
+        get() = tasks.firstOrNull { it.id == selectedTaskId }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        binding = ActivityWorkerBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        selectedTaskId = savedInstanceState?.getInt(SELECTED_TASK, -1)?.takeIf { it >= 0 }
+        createMap()
+
+        binding.workerAction.setOnClickListener { handlePrimaryAction() }
+        binding.workerQueue.setOnClickListener { showTaskList() }
+        binding.workerFitMap.setOnClickListener { workMap?.fit() }
+        binding.workerReadMore.setOnClickListener { showFullInstructions() }
+        binding.workerCode.setOnEditorActionListener { _, action, _ ->
+            if (action == EditorInfo.IME_ACTION_GO) {
+                handlePrimaryAction()
+                true
+            } else {
+                false
+            }
+        }
+
+        render()
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                refresh(checkSession = true)
+                while (true) {
+                    delay(POLL_DELAY_MS)
+                    if (!busy && signedIn != false) refresh(checkSession = signedIn == null)
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        workMap?.start()
+    }
+
+    override fun onStop() {
+        workMap?.stop()
+        super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        selectedTaskId?.let { outState.putInt(SELECTED_TASK, it) }
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun createMap() {
         if (BuildConfig.MAPKIT_KEY.isBlank()) {
-            setContentView(TextView(this).apply {
-                gravity = Gravity.CENTER
-                setText(R.string.mapkit_key_required)
-            })
+            binding.workerMapMessage.setText(R.string.worker_map_unavailable)
+            return
+        }
+        MapKitFactory.initialize(this)
+        workMap = WorkerMap(this) { binding.workerMapMessage.isVisible = false }.also { map ->
+            binding.workerMapContainer.addView(
+                map.view,
+                FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
+            )
+        }
+    }
+
+    private fun handlePrimaryAction() {
+        if (busy) return
+        if (signedIn != true) {
+            val code = binding.workerCode.text.toString().trim()
+            if (code.isEmpty()) {
+                error = getString(R.string.worker_enter_code)
+                render()
+                binding.workerCode.requestFocus()
+                return
+            }
+            runAction {
+                applySession(api.login(code))
+                if (signedIn == true) {
+                    hideKeyboard()
+                    binding.workerCode.text.clear()
+                    readTasks()
+                }
+            }
             return
         }
 
-        setContentView(R.layout.activity_main)
-        if (savedInstanceState == null) {
-            supportFragmentManager.commit {
-                replace(R.id.container, MapFragment.newInstance())
+        val selected = task
+        val next = when (selected?.status) {
+            "assigned" -> "in_progress"
+            "in_progress" -> "completed"
+            else -> null
+        }
+        runAction {
+            if (selected != null && next != null) api.status(selected.id, next)
+            readTasks()
+        }
+    }
+
+    private suspend fun refresh(checkSession: Boolean) {
+        try {
+            requests.withLock {
+                if (checkSession) applySession(api.session())
+                if (signedIn == true) readTasks()
+                error = null
+            }
+        } catch (failure: IOException) {
+            showFailure(failure)
+        }
+        render()
+    }
+
+    private fun runAction(action: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        error = null
+        render()
+        lifecycleScope.launch {
+            try {
+                requests.withLock { action() }
+            } catch (failure: IOException) {
+                showFailure(failure)
+            } finally {
+                busy = false
+                render()
             }
         }
+    }
+
+    private fun showFailure(failure: IOException) {
+        if (failure is WorkerApiException && failure.statusCode == 401 && signedIn == true) {
+            applySession(WorkerSession(authenticated = false, name = null))
+            error = getString(R.string.worker_session_expired)
+        } else {
+            error = failure.message ?: getString(R.string.worker_unreachable)
+        }
+    }
+
+    private fun applySession(session: WorkerSession) {
+        signedIn = session.authenticated
+        executorName = session.name
+        if (!session.authenticated) {
+            tasks = emptyList()
+            selectedTaskId = null
+            receivedTaskList = false
+        }
+    }
+
+    private suspend fun readTasks() {
+        val existing = tasks.map { it.id }.toSet()
+        tasks = api.tasks().sortedBy { entry ->
+            when (entry.status) {
+                "in_progress" -> 0
+                "assigned" -> 1
+                else -> 2
+            }
+        }
+        if (task == null) selectedTaskId = tasks.firstOrNull()?.id
+        if (receivedTaskList && tasks.any { it.status == "assigned" && it.id !in existing }) {
+            Toast.makeText(this, R.string.worker_new_task, Toast.LENGTH_SHORT).show()
+        }
+        receivedTaskList = true
+    }
+
+    private fun render() {
+        val selected = task
+        val authenticated = signedIn == true
+        val activeCount = tasks.count { it.status != "completed" }
+        binding.workerIdentity.text = executorName ?: getString(R.string.worker_role)
+        binding.workerQueue.isVisible = authenticated
+        binding.workerQueue.isEnabled = !busy
+        binding.workerQueue.text = if (activeCount > 0) getString(R.string.worker_jobs_count, activeCount) else getString(R.string.worker_jobs)
+        binding.workerCode.isVisible = !authenticated
+        binding.workerCode.isEnabled = !busy
+        binding.workerState.isVisible = selected != null
+        binding.workerState.text = selected?.let { getString(statusLabel(it.status)) }.orEmpty()
+        binding.workerState.setTextColor(ContextCompat.getColor(this, if (selected?.status == "assigned") R.color.worker_new else R.color.worker_mint))
+        binding.workerTitle.text = selected?.title ?: getString(if (authenticated) R.string.worker_no_jobs else R.string.worker_sign_in_title)
+
+        val instructions = when {
+            selected != null -> selected.instructions
+            authenticated -> getString(R.string.worker_wait_dispatcher)
+            else -> getString(R.string.worker_sign_in_help)
+        }
+        binding.workerInstructions.text = instructions
+        binding.workerInstructions.isVisible = instructions.isNotBlank()
+        binding.workerReadMore.isVisible = false
+        if (selected != null) {
+            binding.workerInstructions.post {
+                val view = binding.workerInstructions
+                val lastLine = view.lineCount - 1
+                binding.workerReadMore.isVisible = task == selected && lastLine >= 0 &&
+                    (view.layout?.getEllipsisCount(lastLine) ?: 0) > 0
+            }
+        }
+
+        binding.workerError.isVisible = error != null
+        binding.workerError.text = error
+        binding.workerAction.isEnabled = !busy
+        binding.workerAction.isVisible = selected?.status != "completed" || busy
+        binding.workerAction.setText(
+            when {
+                busy -> R.string.worker_processing
+                !authenticated -> R.string.worker_sign_in
+                selected?.status == "assigned" -> R.string.worker_start
+                selected?.status == "in_progress" -> R.string.worker_complete
+                else -> R.string.worker_refresh
+            },
+        )
+
+        binding.workerFitMap.isVisible = workMap?.render(selected?.features.orEmpty()) == true
+    }
+
+    private fun showTaskList() {
+        val snapshot = tasks
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.worker_jobs)
+            .setPositiveButton(R.string.worker_close, null)
+            .setNeutralButton(R.string.worker_logout) { _, _ ->
+                runAction {
+                    api.logout()
+                    applySession(WorkerSession(authenticated = false, name = null))
+                }
+            }
+        if (snapshot.isEmpty()) {
+            dialog.setMessage(R.string.worker_wait_dispatcher)
+        } else {
+            val labels = snapshot.map { getString(R.string.worker_task_list_item, it.title, getString(statusLabel(it.status))) }
+            dialog.setItems(labels.toTypedArray()) { _, position ->
+                selectedTaskId = snapshot[position].id
+                render()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showFullInstructions() {
+        task?.let { selected ->
+            MaterialAlertDialogBuilder(this)
+                .setTitle(selected.title)
+                .setMessage(selected.instructions)
+                .setPositiveButton(R.string.worker_close, null)
+                .show()
+        }
+    }
+
+    private fun hideKeyboard() {
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
+            .hideSoftInputFromWindow(binding.workerCode.windowToken, 0)
+        binding.workerCode.clearFocus()
+    }
+
+    @StringRes
+    private fun statusLabel(status: String): Int = when (status) {
+        "in_progress" -> R.string.worker_in_progress
+        "completed" -> R.string.worker_completed
+        else -> R.string.worker_assigned
+    }
+
+    private companion object {
+        const val SELECTED_TASK = "selected_worker_task"
+        const val POLL_DELAY_MS = 8_000L
     }
 }
